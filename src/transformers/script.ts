@@ -6,6 +6,13 @@ import type { CalledApis } from '../types';
 type CallNode = BabelTypes.CallExpression | BabelTypes.OptionalCallExpression;
 type MemberExpression = BabelTypes.MemberExpression | BabelTypes.OptionalMemberExpression;
 
+const WX_GLOBAL = 'wx';
+const MA_GLOBAL = 'ma';
+const STRING_LITERAL_TYPE = 'StringLiteral';
+const EXPRESSION_STATEMENT_TYPE = 'ExpressionStatement';
+const CALL_EXPRESSION_TYPE = 'CallExpression';
+const ASSIGNMENT_EXPRESSION_TYPE = 'AssignmentExpression';
+
 function isMemberExpression(node: BabelTypes.Node): node is MemberExpression {
   return node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression';
 }
@@ -41,10 +48,6 @@ function findAssignedTargetName(node: BabelTypes.Node): string | undefined {
   visit(node);
   return targetName;
 }
-function patchPageComponentOptions(opts: Record<string, any>): Record<string, any> {
-  return opts;
-}
-
 const MACLE_PAGE_PATCH_FN = `(function(opts) {
   if (opts && (!opts.data || typeof opts.data !== "object")) {
     opts.data = {};
@@ -123,6 +126,7 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
       }
     };
     for (var ok in opts.observers) {
+      if (!Object.prototype.hasOwnProperty.call(opts.observers, ok)) continue;
       (function(rawKey, obs) {
         if (typeof obs !== "function") return;
         var keys = String(rawKey).split(",");
@@ -131,6 +135,7 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
           if (!token) continue;
           if (token === "**") {
             for (var allProp in opts.properties) {
+              if (!Object.prototype.hasOwnProperty.call(opts.properties, allProp)) continue;
               if (allProp === "uP" || allProp === "uS") continue;
               attachObsToProp(allProp, obs);
             }
@@ -156,10 +161,156 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
 })`;
 
 function getManagerPrefix(node: BabelTypes.Node | undefined | null): string | undefined {
-  if (!node || node.type !== 'CallExpression' || !isMemberExpression(node.callee)) return undefined;
-  if (!isIdentifier(node.callee.object) || node.callee.object.name !== 'wx') return undefined;
+  if (!node || node.type !== CALL_EXPRESSION_TYPE || !isMemberExpression(node.callee)) return undefined;
+  if (!isIdentifier(node.callee.object) || node.callee.object.name !== WX_GLOBAL) return undefined;
   if (!isIdentifier(node.callee.property)) return undefined;
   return CONTEXT_MANAGERS[node.callee.property.name];
+}
+
+function resolveManagerPrefix(
+  astPath: NodePath<CallNode>,
+  objName: string,
+  trackedInstances: Record<string, string>
+): string | undefined {
+  if (trackedInstances[objName]) return trackedInstances[objName];
+
+  const binding = astPath.scope.getBinding(objName);
+  if (!binding) return undefined;
+
+  let managerPrefix: string | undefined;
+  const bindingNode = binding.path.node;
+  if (bindingNode.type === 'VariableDeclarator') {
+    managerPrefix = getManagerPrefix(bindingNode.init);
+  }
+
+  if (!managerPrefix) {
+    for (const violation of binding.constantViolations) {
+      const vNode = violation.node;
+      if (
+        vNode.type === ASSIGNMENT_EXPRESSION_TYPE &&
+        isIdentifier(vNode.left) &&
+        vNode.left.name === objName
+      ) {
+        managerPrefix = getManagerPrefix(vNode.right);
+        if (managerPrefix) break;
+      }
+    }
+  }
+
+  if (managerPrefix) trackedInstances[objName] = managerPrefix;
+  return managerPrefix;
+}
+
+function recordLine(calledApis: CalledApis, key: string, sourceLine: number | undefined): void {
+  calledApis[key] = calledApis[key] || { props: [], lines: [] };
+  if (sourceLine && !calledApis[key].lines?.includes(sourceLine)) {
+    calledApis[key].lines?.push(sourceLine);
+  }
+}
+
+function recordAndRenameWxApi(
+  member: MemberExpression,
+  args: CallNode['arguments'],
+  propName: string,
+  sourceLine: number | undefined,
+  calledApis: CalledApis
+): void {
+  recordLine(calledApis, propName, sourceLine);
+
+  const paramRules = PARAM_RENAME_MAP[propName];
+  const options = args[0];
+  if (options?.type === 'ObjectExpression') {
+    for (const prop of options.properties) {
+      if (prop.type !== 'ObjectProperty') continue;
+      let originalKey: string | undefined;
+      if (!prop.computed && isIdentifier(prop.key)) {
+        originalKey = prop.key.name;
+      } else if (prop.key.type === STRING_LITERAL_TYPE || prop.key.type === 'NumericLiteral') {
+        originalKey = String(prop.key.value);
+      }
+      if (!originalKey) continue;
+      calledApis[propName].props.push(originalKey);
+      const replacement = paramRules?.[originalKey];
+      if (!replacement) continue;
+      if (isIdentifier(prop.key)) prop.key.name = replacement;
+      else if (prop.key.type === STRING_LITERAL_TYPE) prop.key.value = replacement;
+    }
+  }
+
+  const renamedApi = API_RENAME_MAP[propName];
+  if (!renamedApi) return;
+  if (member.computed && member.property.type === STRING_LITERAL_TYPE) {
+    member.property.value = renamedApi;
+  } else if (isIdentifier(member.property)) {
+    member.property.name = renamedApi;
+  }
+}
+
+function parseExpression(source: string): BabelTypes.Expression | undefined {
+  const ast = parseSync(source);
+  const stmt = ast?.program.body[0];
+  return stmt?.type === EXPRESSION_STATEMENT_TYPE ? stmt.expression : undefined;
+}
+
+function wrapComponentCall(astPath: NodePath<BabelTypes.CallExpression>): boolean {
+  const { callee, arguments: args } = astPath.node;
+  if (
+    !isIdentifier(callee) ||
+    callee.name !== 'Component' ||
+    args.length !== 1 ||
+    (astPath.node as unknown as { __macleWrapped?: boolean }).__macleWrapped
+  ) {
+    return false;
+  }
+  const patchExpr = parseExpression(MACLE_PAGE_PATCH_FN);
+  if (!patchExpr) return false;
+  const wrappedCall: BabelTypes.CallExpression = {
+    type: CALL_EXPRESSION_TYPE,
+    callee: patchExpr,
+    arguments: [args[0]],
+  };
+  (wrappedCall as unknown as { __macleWrapped?: boolean }).__macleWrapped = true;
+  astPath.replaceWith(wrappedCall);
+  astPath.skip();
+  return true;
+}
+
+function rewriteMemberExpression(astPath: NodePath<BabelTypes.MemberExpression>): void {
+  const { object, property, computed } = astPath.node;
+  if (computed || !isIdentifier(object) || !isIdentifier(property)) return;
+
+  if (object.name === WX_GLOBAL && !astPath.scope.hasBinding(WX_GLOBAL) && property.name.startsWith('$')) {
+    const cacheExpr = parseExpression('(globalThis.__macleUniCache || (globalThis.__macleUniCache = {}))');
+    if (cacheExpr) astPath.node.object = cacheExpr;
+    return;
+  }
+
+  if (
+    (object.name === 'globalThis' || object.name === 'window' || object.name === 'self') &&
+    !astPath.scope.hasBinding(object.name, true) &&
+    property.name === WX_GLOBAL
+  ) {
+    const isAssignTarget =
+      astPath.parent.type === ASSIGNMENT_EXPRESSION_TYPE && astPath.parent.left === astPath.node;
+    if (!isAssignTarget) {
+      property.name = MA_GLOBAL;
+    }
+  }
+}
+
+function rewriteForInWx(astPath: NodePath<BabelTypes.ForInStatement>): void {
+  const { right, body } = astPath.node;
+  if (!isIdentifier(right) || right.name !== WX_GLOBAL || astPath.scope.hasBinding(WX_GLOBAL)) return;
+  const targetName = findAssignedTargetName(body);
+  if (!targetName) return;
+  const replacementAst = parseSync(
+    `Object.setPrototypeOf(${targetName}, typeof Proxy === "function" ? new Proxy({}, { get(_, prop) { return ${MA_GLOBAL}[prop]; }, has(_, prop) { return prop in ${MA_GLOBAL}; } }) : ${MA_GLOBAL});`
+  );
+  const stmt = replacementAst?.program.body[0];
+  if (stmt) {
+    astPath.replaceWith(stmt);
+    astPath.skip();
+  }
 }
 
 function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: string; calledApis: CalledApis } {
@@ -175,169 +326,41 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
         (): PluginObj => {
           const inspectCall = (astPath: NodePath<CallNode>): void => {
             const { callee, arguments: args } = astPath.node;
-            const member = callee;
-            if (!isMemberExpression(member) || !isIdentifier(member.object)) return;
+            if (!isMemberExpression(callee) || !isIdentifier(callee.object)) return;
 
-            const objName = member.object.name;
+            const objName = callee.object.name;
+            const propName =
+              isIdentifier(callee.property) && !callee.computed
+                ? callee.property.name
+                : callee.computed && callee.property.type === STRING_LITERAL_TYPE
+                  ? callee.property.value
+                  : undefined;
+            if (!propName || (objName === WX_GLOBAL && propName === 'createPage')) return;
+
             const sourceLine = astPath.node.loc?.start.line;
-            let propName: string | undefined;
-            if (isIdentifier(member.property) && !member.computed) {
-              propName = member.property.name;
-            } else if (member.computed && member.property.type === 'StringLiteral') {
-              propName = member.property.value;
-            }
-            if (!propName) return;
-
-            if (objName === 'wx' && propName === 'createPage') return;
-
-            let managerPrefix = trackedInstances[objName];
-            const binding = astPath.scope.getBinding(objName);
-            if (!managerPrefix && binding) {
-              const bindingNode = binding.path.node;
-              if (bindingNode.type === 'VariableDeclarator') {
-                const prefix = getManagerPrefix(bindingNode.init);
-                if (prefix) managerPrefix = prefix;
-              }
-              if (managerPrefix) trackedInstances[objName] = managerPrefix;
-            }
-            if (!managerPrefix && binding) {
-              for (const violation of binding.constantViolations) {
-                const violationNode = violation.node;
-                if (
-                  violationNode.type !== 'AssignmentExpression' ||
-                  !isIdentifier(violationNode.left) ||
-                  violationNode.left.name !== objName
-                ) {
-                  continue;
-                }
-                const prefix = getManagerPrefix(violationNode.right);
-                if (prefix) {
-                  managerPrefix = prefix;
-                  break;
-                }
-              }
-              if (managerPrefix) trackedInstances[objName] = managerPrefix;
-            }
-
+            const managerPrefix = resolveManagerPrefix(astPath, objName, trackedInstances);
             if (managerPrefix) {
-              const fullApiName = `${managerPrefix}.${propName}`;
-              calledApis[fullApiName] = calledApis[fullApiName] || { props: [], lines: [] };
-              if (sourceLine && !calledApis[fullApiName].lines?.includes(sourceLine)) {
-                calledApis[fullApiName].lines?.push(sourceLine);
-              }
+              recordLine(calledApis, `${managerPrefix}.${propName}`, sourceLine);
               return;
             }
 
-            if (objName !== 'wx' || astPath.scope.hasBinding('wx')) return;
-            calledApis[propName] = calledApis[propName] || { props: [], lines: [] };
-            if (sourceLine && !calledApis[propName].lines?.includes(sourceLine)) {
-              calledApis[propName].lines?.push(sourceLine);
-            }
-
-            const paramRules = PARAM_RENAME_MAP[propName];
-            const options = args[0];
-            if (options?.type === 'ObjectExpression') {
-              for (const prop of options.properties) {
-                if (prop.type !== 'ObjectProperty') continue;
-
-                let originalKey: string | undefined;
-                if (!prop.computed && isIdentifier(prop.key)) {
-                  originalKey = prop.key.name;
-                } else if (prop.key.type === 'StringLiteral' || prop.key.type === 'NumericLiteral') {
-                  originalKey = String(prop.key.value);
-                }
-                if (!originalKey) continue;
-
-                calledApis[propName].props.push(originalKey);
-                const replacement = paramRules?.[originalKey];
-                if (!replacement) continue;
-                if (isIdentifier(prop.key)) prop.key.name = replacement;
-                else if (prop.key.type === 'StringLiteral') prop.key.value = replacement;
-              }
-            }
-
-            const renamedApi = API_RENAME_MAP[propName];
-            if (!renamedApi) return;
-            if (member.computed && member.property.type === 'StringLiteral') {
-              member.property.value = renamedApi;
-            } else if (isIdentifier(member.property)) {
-              member.property.name = renamedApi;
-            }
+            if (objName !== WX_GLOBAL || astPath.scope.hasBinding(WX_GLOBAL)) return;
+            recordAndRenameWxApi(callee, args, propName, sourceLine, calledApis);
           };
 
           return {
             visitor: {
-              ForInStatement(astPath: NodePath<BabelTypes.ForInStatement>) {
-                const { right, body } = astPath.node;
-                if (!isIdentifier(right) || right.name !== 'wx' || astPath.scope.hasBinding('wx')) {
-                  return;
-                }
-                const targetName = findAssignedTargetName(body);
-                if (!targetName) return;
-                const replacementAst = parseSync(
-                  `Object.setPrototypeOf(${targetName}, typeof Proxy === "function" ? new Proxy({}, { get(_, prop) { return ma[prop]; }, has(_, prop) { return prop in ma; } }) : ma);`
-                );
-                const stmt = replacementAst?.program.body[0];
-                if (stmt) {
-                  astPath.replaceWith(stmt);
-                  astPath.skip();
-                }
-              },
-              MemberExpression(astPath: NodePath<BabelTypes.MemberExpression>) {
-                const { object, property, computed } = astPath.node;
-                if (
-                  !computed &&
-                  isIdentifier(object) &&
-                  object.name === 'wx' &&
-                  !astPath.scope.hasBinding('wx') &&
-                  isIdentifier(property) &&
-                  property.name.startsWith('$')
-                ) {
-                  const cacheAst = parseSync('(globalThis.__macleUniCache || (globalThis.__macleUniCache = {}))');
-                  const exprStmt = cacheAst?.program.body[0];
-                  if (exprStmt?.type === 'ExpressionStatement') {
-                    astPath.node.object = exprStmt.expression;
-                  }
-                } else if (
-                  !computed &&
-                  isIdentifier(object) &&
-                  (object.name === 'globalThis' || object.name === 'window' || object.name === 'self') &&
-                  !astPath.scope.hasBinding(object.name, true) &&
-                  isIdentifier(property) &&
-                  property.name === 'wx'
-                ) {
-                  property.name = 'ma';
-                }
-              },
+              ForInStatement: rewriteForInWx,
+              MemberExpression: rewriteMemberExpression,
               VariableDeclarator(astPath: NodePath<BabelTypes.VariableDeclarator>) {
                 const { id, init } = astPath.node;
-                if (isIdentifier(id) && !astPath.scope.hasBinding('wx')) {
+                if (isIdentifier(id) && !astPath.scope.hasBinding(WX_GLOBAL)) {
                   const prefix = getManagerPrefix(init);
                   if (prefix) trackedInstances[id.name] = prefix;
                 }
               },
               CallExpression(astPath: NodePath<BabelTypes.CallExpression>) {
-                if (
-                  isIdentifier(astPath.node.callee) &&
-                  astPath.node.callee.name === 'Component' &&
-                  astPath.node.arguments.length === 1 &&
-                  !(astPath.node as unknown as { __macleWrapped?: boolean }).__macleWrapped
-                ) {
-                  const patchAst = parseSync(MACLE_PAGE_PATCH_FN);
-                  const exprStmt = patchAst?.program.body[0];
-                  if (exprStmt?.type === 'ExpressionStatement') {
-                    const arg = astPath.node.arguments[0];
-                    const wrappedCall: BabelTypes.CallExpression = {
-                      type: 'CallExpression',
-                      callee: exprStmt.expression,
-                      arguments: [arg],
-                    };
-                    (wrappedCall as unknown as { __macleWrapped?: boolean }).__macleWrapped = true;
-                    astPath.replaceWith(wrappedCall);
-                    astPath.skip();
-                    return;
-                  }
-                }
+                if (wrapComponentCall(astPath)) return;
                 inspectCall(astPath);
               },
               OptionalCallExpression: inspectCall,
@@ -352,12 +375,12 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
                   parent.type === 'ObjectProperty' && parent.key === astPath.node && !parent.computed;
 
                 if (
-                  astPath.node.name === 'wx' &&
-                  !astPath.scope.hasBinding('wx') &&
+                  astPath.node.name === WX_GLOBAL &&
+                  !astPath.scope.hasBinding(WX_GLOBAL) &&
                   !isMemberProperty &&
                   !isObjectKey
                 ) {
-                  astPath.node.name = 'ma';
+                  astPath.node.name = MA_GLOBAL;
                 }
               },
             },

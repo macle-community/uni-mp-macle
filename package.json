@@ -12,6 +12,7 @@
     "uni-macle": "./bin/uni-macle.js"
   },
   "scripts": {
+    "test": "node --test tests/*.test.cjs",
     "build": "tsc -p tsconfig.json && npm run build:scripts && npm run build:hbuilderx && npm run build:vscode",
     "build:hbuilderx": "npm --prefix hbuilderx-plugin run build",
     "build:scripts": "tsc -p tsconfig.scripts.json",
