@@ -93,6 +93,41 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
     }
     return Page(opts);
   }
+  if (opts && opts.lifetimes) {
+    if (!opts.created && typeof opts.lifetimes.created === "function") opts.created = opts.lifetimes.created;
+    if (!opts.attached && typeof opts.lifetimes.attached === "function") opts.attached = opts.lifetimes.attached;
+    if (!opts.ready && typeof opts.lifetimes.ready === "function") opts.ready = opts.lifetimes.ready;
+    if (!opts.detached && typeof opts.lifetimes.detached === "function") opts.detached = opts.lifetimes.detached;
+  }
+  if (opts && opts.observers && opts.properties) {
+    for (var ok in opts.observers) {
+      (function(propName, obs) {
+        var propDef = opts.properties[propName];
+        if (typeof obs !== "function" || !propDef) return;
+        var wrappedObs = function(newVal) {
+          if (this.properties && newVal !== undefined) {
+            this.properties[propName] = newVal;
+          }
+          return obs.apply(this, arguments);
+        };
+        if (typeof propDef === "function" || propDef === null) {
+          opts.properties[propName] = { type: propDef, observer: wrappedObs };
+        } else if (typeof propDef === "object" && !propDef.observer) {
+          propDef.observer = wrappedObs;
+        }
+      })(ok, opts.observers[ok]);
+    }
+    if (typeof opts.observers.uP === "function") {
+      var origCompReady = opts.ready;
+      var uPObs = opts.observers.uP;
+      opts.ready = function() {
+        if (this.$vm && this.properties && this.properties.uP) {
+          uPObs.call(this);
+        }
+        return origCompReady ? origCompReady.apply(this, arguments) : undefined;
+      };
+    }
+  }
   return Component(opts);
 })`;
 
