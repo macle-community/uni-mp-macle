@@ -3,7 +3,7 @@
   "displayName": "Telebirr miniapp dev kit",
   "icon": "media/telebirr.png",
   "description": "Create Vue uni-app, React Taro, or Pure Macle projects, compile for Macle, inspect compatibility, and run or debug them in VS Code.",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "publisher": "macle-community",
   "license": "MIT",
   "repository": {
@@ -189,7 +189,7 @@
         },
         "macle.simulator.linuxUrl": {
           "type": "string",
-          "default": "https://github.com/macle-community/simulator-linux/archive/refs/tags/v-1.0.0.zip",
+          "default": "https://github.com/macle-community/simulator-linux/archive/refs/tags/v-1.0.1.zip",
           "description": "Download URL for the Linux simulator archive."
         },
         "macle.simulator.webUrl": {

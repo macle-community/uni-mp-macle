@@ -1474,7 +1474,8 @@ async function findLinuxDesktopSimulator(
 }
 
 async function resolveLinuxSimulatorEntry(
-  context: vscode.ExtensionContext
+  context: vscode.ExtensionContext,
+  preferDownloaded = false
 ): Promise<ResolvedLinuxSimulator | undefined> {
   const config = loadToolkitConfig(context);
   const storagePath = context.globalStorageUri.fsPath;
@@ -1482,16 +1483,14 @@ async function resolveLinuxSimulatorEntry(
   const webEntry = config.platforms?.linux?.webEntry || 'macle-web-simulator.js';
   const execName = config.platforms?.linux?.executableName || 'macle-simulator';
 
-  // Check desktop simulator first
+  // Check desktop simulator
   const desktopSim = await findLinuxDesktopSimulator(context);
 
   const baseDir = path.join(storagePath, folder);
-  const candidateDirs = [
-    ...(desktopSim ? [desktopSim.dir] : []),
+  const downloadedDirs: string[] = [
     baseDir,
+    path.join(baseDir, 'simulator-linux-v-1.0.1'),
     path.join(baseDir, 'simulator-linux-v-1.0.0'),
-    path.join(storagePath, 'toolkit', config.toolkit.version, 'simulator', 'linux'),
-    path.join(storagePath, 'toolkit', config.toolkit.version, 'simulator', 'linux', 'simulator-linux-v-1.0.0'),
   ];
 
   if (fs.existsSync(baseDir)) {
@@ -1499,7 +1498,7 @@ async function resolveLinuxSimulatorEntry(
       const entries = fs.readdirSync(baseDir, { withFileTypes: true });
       for (const ent of entries) {
         if (ent.isDirectory()) {
-          candidateDirs.push(path.join(baseDir, ent.name));
+          downloadedDirs.push(path.join(baseDir, ent.name));
         }
       }
     } catch {
@@ -1507,14 +1506,28 @@ async function resolveLinuxSimulatorEntry(
     }
   }
 
+  const toolkitDirs = [
+    path.join(storagePath, 'toolkit', config.toolkit.version, 'simulator', 'linux'),
+    path.join(storagePath, 'toolkit', config.toolkit.version, 'simulator', 'linux', 'simulator-linux-v-1.0.1'),
+    path.join(storagePath, 'toolkit', config.toolkit.version, 'simulator', 'linux', 'simulator-linux-v-1.0.0'),
+  ];
+
+  const candidateDirs = preferDownloaded
+    ? [...downloadedDirs, ...toolkitDirs, ...(desktopSim ? [desktopSim.dir] : [])]
+    : [...(desktopSim ? [desktopSim.dir] : []), ...downloadedDirs, ...toolkitDirs];
+
   for (const dir of candidateDirs) {
     const webScript = path.join(dir, webEntry);
     if (fs.existsSync(webScript)) {
-      const execPath = desktopSim?.executable || path.join(dir, execName);
+      const localExec = path.join(dir, execName);
+      const localHasBin = fs.existsSync(path.join(dir, 'macle-simulator-bin'));
+      const executable = localHasBin && fs.existsSync(localExec)
+        ? localExec
+        : desktopSim?.executable;
       return {
-        dir,
+        dir: localHasBin ? dir : (desktopSim?.dir || dir),
         webScript,
-        executable: fs.existsSync(execPath) ? execPath : undefined,
+        executable: executable && fs.existsSync(executable) ? executable : undefined,
       };
     }
   }
@@ -1530,53 +1543,126 @@ async function resolveLinuxSimulatorEntry(
   return undefined;
 }
 
+async function resolveLatestLinuxSimulatorArchive(
+  fallbackUrl: string,
+  fallbackFileName: string
+): Promise<{ url: string; fileName: string; tag?: string }> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const res = await fetch('https://api.github.com/repos/macle-community/simulator-linux/tags?per_page=1', {
+      headers: {
+        'User-Agent': 'vscode-macle-uni-mp',
+        Accept: 'application/vnd.github+json',
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      const tags = (await res.json()) as Array<{ name?: string }>;
+      const latestTag = tags?.[0]?.name?.trim();
+      if (latestTag) {
+        return {
+          url: `https://github.com/macle-community/simulator-linux/archive/refs/tags/${latestTag}.zip`,
+          fileName: `simulator-linux-${latestTag}.zip`,
+          tag: latestTag,
+        };
+      }
+    }
+  } catch {
+    // Fall back to configured URL
+  }
+  return { url: fallbackUrl, fileName: fallbackFileName };
+}
+
 async function ensureLinuxSimulatorInstalled(
   context: vscode.ExtensionContext
 ): Promise<ResolvedLinuxSimulator> {
-  const existing = await resolveLinuxSimulatorEntry(context);
-  if (existing) {
-    outputChannel.appendLine(`Found Macle Linux Simulator at ${existing.webScript}`);
-    await syncSimulatorToOfficialExtension(context, 'linux', existing.dir);
-    return existing;
-  }
+  const existing = await resolveLinuxSimulatorEntry(context, false);
 
   const config = loadToolkitConfig(context);
   const linuxConfig = config.platforms?.linux;
-  const url =
+  const fallbackUrl =
     linuxConfig?.url ||
-    'https://github.com/macle-community/simulator-linux/archive/refs/tags/v-1.0.0.zip';
-  const fileName = linuxConfig?.fileName || 'simulator-linux-v-1.0.0.zip';
+    'https://github.com/macle-community/simulator-linux/archive/refs/tags/v-1.0.1.zip';
+  const fallbackFileName = linuxConfig?.fileName || 'simulator-linux-v-1.0.1.zip';
   const targetFolder = linuxConfig?.folder || 'simulator-linux';
+
+  outputChannel.appendLine('Checking latest Macle Linux Simulator release...');
+  const { url, fileName, tag } = await resolveLatestLinuxSimulatorArchive(
+    fallbackUrl,
+    fallbackFileName
+  );
+  const targetTag = tag || url.match(/\/tags\/([^/]+)\.zip$/i)?.[1] || 'v-1.0.1';
+  outputChannel.appendLine(`Latest Macle Linux Simulator tag: ${targetTag}`);
 
   const storagePath = context.globalStorageUri.fsPath;
   await fs.promises.mkdir(storagePath, { recursive: true });
 
   const archivePath = path.join(storagePath, fileName);
   const destinationDir = path.join(storagePath, targetFolder);
+  const tagMarkerPath = path.join(destinationDir, '.simulator-tag');
 
-  outputChannel.appendLine(`Downloading Macle Linux Simulator from ${url}...`);
-  await vscode.window.withProgress(
-    {
-      location: vscode.ProgressLocation.Notification,
-      title: 'Downloading Macle Linux Simulator',
-      cancellable: false,
-    },
-    async (progress) => {
-      progress.report({ message: 'Downloading Linux Simulator...' });
-      await downloadToolkitFile(
-        new URL(url),
-        archivePath,
-        progress,
-        { received: 0, reportedPercent: 0 },
-        0
-      );
-      progress.report({ message: 'Extracting Linux Simulator...' });
-      outputChannel.appendLine(`Extracting Linux Simulator to ${destinationDir}...`);
-      await extractZip(context, archivePath, destinationDir);
+  let installedTag = '';
+  try {
+    if (fs.existsSync(tagMarkerPath)) {
+      installedTag = fs.readFileSync(tagMarkerPath, 'utf8').trim();
     }
-  );
+  } catch {
+    // ignore
+  }
 
-  const resolved = await resolveLinuxSimulatorEntry(context);
+  if (existing && installedTag === targetTag) {
+    outputChannel.appendLine(`Macle Linux Simulator is up to date (${targetTag}) at ${existing.webScript}`);
+    await syncSimulatorToOfficialExtension(context, 'linux', existing.dir, false);
+    return existing;
+  }
+
+  outputChannel.appendLine(`Downloading Macle Linux Simulator (${targetTag}) from ${url}...`);
+  try {
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `Downloading Macle Linux Simulator (${targetTag})`,
+        cancellable: false,
+      },
+      async (progress) => {
+        progress.report({ message: `Downloading ${fileName}...` });
+        await downloadToolkitFile(
+          new URL(url),
+          archivePath,
+          progress,
+          { received: 0, reportedPercent: 0 },
+          0
+        );
+        progress.report({ message: 'Extracting Linux Simulator...' });
+        outputChannel.appendLine(`Extracting Linux Simulator to ${destinationDir}...`);
+        await fs.promises.rm(destinationDir, { recursive: true, force: true });
+        await extractZip(context, archivePath, destinationDir);
+        await fs.promises.writeFile(tagMarkerPath, targetTag, 'utf8');
+      }
+    );
+  } catch (err) {
+    if (existing) {
+      outputChannel.appendLine(
+        `Could not download latest Linux Simulator (${String(err)}); using existing installation at ${existing.webScript}`
+      );
+      await syncSimulatorToOfficialExtension(context, 'linux', existing.dir, false);
+      return existing;
+    }
+    throw err;
+  }
+
+  // Sync newly extracted simulator files (e.g. resources/app/out/main.js) into desktop simulator if present
+  const extractedEntries = fs.existsSync(destinationDir)
+    ? fs.readdirSync(destinationDir, { withFileTypes: true }).filter((e) => e.isDirectory())
+    : [];
+  const extractedDir = extractedEntries.length === 1
+    ? path.join(destinationDir, extractedEntries[0].name)
+    : destinationDir;
+  await syncSimulatorToOfficialExtension(context, 'linux', extractedDir, true);
+
+  const resolved = await resolveLinuxSimulatorEntry(context, true);
   if (!resolved) {
     throw new Error(`Linux simulator extracted at ${destinationDir}, but entry point could not be located.`);
   }
@@ -1589,7 +1675,6 @@ async function ensureLinuxSimulatorInstalled(
     }
   }
 
-  await syncSimulatorToOfficialExtension(context, 'linux', resolved.dir);
   outputChannel.appendLine(`Macle Linux Simulator installed at: ${resolved.webScript}`);
   return resolved;
 }
@@ -1759,7 +1844,8 @@ function findOfficialExtensionPath(context: vscode.ExtensionContext): string | u
 async function syncSimulatorToOfficialExtension(
   context: vscode.ExtensionContext,
   platform: NodeJS.Platform,
-  sourcePath: string
+  sourcePath: string,
+  force = false
 ): Promise<boolean> {
   const officialExtPath = findOfficialExtensionPath(context);
   if (!officialExtPath) return false;
@@ -1792,7 +1878,7 @@ async function syncSimulatorToOfficialExtension(
   const targetHasLinuxBin =
     platform !== 'linux' || !sourceHasLinuxBin || fs.existsSync(path.join(targetDir, 'macle-simulator-bin'));
 
-  if (fs.existsSync(targetExecutablePath) && targetHasLinuxBin) {
+  if (!force && fs.existsSync(targetExecutablePath) && targetHasLinuxBin) {
     return true;
   }
 
