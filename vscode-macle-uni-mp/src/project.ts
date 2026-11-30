@@ -486,9 +486,20 @@ export function ensureUniMaclePluginInjected(root: string): boolean {
 
   try {
     const content = fs.readFileSync(configPath, 'utf8');
+    const corePath = path.join(__dirname, 'macle-uni-mp.cjs');
     const cachedPlugin = path.join(root, 'node_modules', '.cache', 'macle-uni-mp.cjs');
     const hasPlugin = content.includes('macle-uni-mp.cjs') || content.includes('@macle/uni-mp');
     if (hasPlugin && fs.existsSync(cachedPlugin)) {
+      if (fs.existsSync(corePath)) {
+        const coreStat = fs.statSync(corePath);
+        const cachedStat = fs.statSync(cachedPlugin);
+        if (
+          coreStat.size !== cachedStat.size ||
+          !fs.readFileSync(corePath).equals(fs.readFileSync(cachedPlugin))
+        ) {
+          fs.copyFileSync(corePath, cachedPlugin);
+        }
+      }
       return true;
     }
   } catch {

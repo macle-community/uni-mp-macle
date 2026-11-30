@@ -10,6 +10,7 @@ import { apis, components, globalconfig, pageconfig } from './rules';
 import type { RuleSet } from './types';
 
 interface MaclePluginOptions {
+  es5?: boolean;
   forceMacleOutDir?: boolean;
   isAutoOpenReport?: boolean;
   lan?: string;
@@ -95,6 +96,9 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
         } else if (fileName.endsWith('.wxs')) {
           const newFileName = fileName.replace(/\.wxs$/, '.sjs');
           assetOrChunk.fileName = newFileName;
+          if ('source' in assetOrChunk) {
+            assetOrChunk.source = String(assetOrChunk.source).replace(/\.wxs(?=["'])/g, '.sjs');
+          }
           bundle[newFileName] = assetOrChunk;
           delete bundle[fileName];
         } else if (fileName.endsWith('.js')) {
@@ -120,8 +124,17 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
                 projectConfig.setting && typeof projectConfig.setting === 'object'
                   ? (projectConfig.setting as Record<string, unknown>)
                   : {};
-              setting.es5 = true;
-              delete setting.es6;
+              if (typeof userOptions.es5 === 'boolean') {
+                setting.es5 = userOptions.es5;
+                setting.es6 = !userOptions.es5;
+              } else {
+                if (typeof setting.es6 !== 'boolean') {
+                  setting.es6 = true;
+                }
+                if (typeof setting.es5 !== 'boolean') {
+                  setting.es5 = !setting.es6;
+                }
+              }
               projectConfig.setting = setting;
               assetOrChunk.source = JSON.stringify(projectConfig, null, 2);
             }
@@ -147,6 +160,15 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
         if (fs.existsSync(leakedStaticDir)) {
           fsExtra.copySync(leakedStaticDir, targetStaticDir, { overwrite: true });
           fsExtra.removeSync(leakedStaticDir);
+        }
+        if (fs.existsSync(leakedWeixinDir)) {
+          const remaining = fs.readdirSync(leakedWeixinDir);
+          for (const entry of remaining) {
+            const srcEntry = path.join(leakedWeixinDir, entry);
+            const destEntry = path.join(resolvedOutDir, entry);
+            fsExtra.copySync(srcEntry, destEntry, { overwrite: false });
+            fsExtra.removeSync(srcEntry);
+          }
           if (fs.readdirSync(leakedWeixinDir).length === 0) {
             fs.rmdirSync(leakedWeixinDir);
           }

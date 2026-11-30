@@ -54,7 +54,11 @@ export function transformWxmlToMaml(code: unknown = ''): string {
     const candidates = [nextTag, nextComment, nextInterpolation].filter((position) => position >= 0);
     const next = candidates.length > 0 ? Math.min(...candidates) : code.length;
 
-    if (next === index) continue;
+    if (next === index) {
+      result += code[index];
+      index += 1;
+      continue;
+    }
     result += code.slice(index, next);
     index = next;
   }

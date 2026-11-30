@@ -99,21 +99,45 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
     if (!opts.ready && typeof opts.lifetimes.ready === "function") opts.ready = opts.lifetimes.ready;
     if (!opts.detached && typeof opts.lifetimes.detached === "function") opts.detached = opts.lifetimes.detached;
   }
+  if (opts && Array.isArray(opts.behaviors)) {
+    opts.behaviors = opts.behaviors.filter(function(b) {
+      return typeof b !== "string" || b.indexOf("wx://") !== 0;
+    });
+  }
   if (opts && opts.observers && opts.properties) {
+    var attachObsToProp = function(pName, obs) {
+      var pDef = opts.properties[pName];
+      if (!pDef) return;
+      var prevObs = typeof pDef === "object" && typeof pDef.observer === "function" ? pDef.observer : null;
+      var wrappedObs = function(newVal) {
+        if (this.properties && newVal !== undefined) {
+          this.properties[pName] = newVal;
+        }
+        if (prevObs) prevObs.apply(this, arguments);
+        return obs.apply(this, arguments);
+      };
+      if (typeof pDef === "function" || pDef === null) {
+        opts.properties[pName] = { type: pDef, observer: wrappedObs };
+      } else if (typeof pDef === "object") {
+        pDef.observer = wrappedObs;
+      }
+    };
     for (var ok in opts.observers) {
-      (function(propName, obs) {
-        var propDef = opts.properties[propName];
-        if (typeof obs !== "function" || !propDef) return;
-        var wrappedObs = function(newVal) {
-          if (this.properties && newVal !== undefined) {
-            this.properties[propName] = newVal;
+      (function(rawKey, obs) {
+        if (typeof obs !== "function") return;
+        var keys = String(rawKey).split(",");
+        for (var ki = 0; ki < keys.length; ki++) {
+          var token = keys[ki].trim();
+          if (!token) continue;
+          if (token === "**") {
+            for (var allProp in opts.properties) {
+              if (allProp === "uP" || allProp === "uS") continue;
+              attachObsToProp(allProp, obs);
+            }
+            continue;
           }
-          return obs.apply(this, arguments);
-        };
-        if (typeof propDef === "function" || propDef === null) {
-          opts.properties[propName] = { type: propDef, observer: wrappedObs };
-        } else if (typeof propDef === "object" && !propDef.observer) {
-          propDef.observer = wrappedObs;
+          var rootProp = token.split(".")[0].trim();
+          if (rootProp) attachObsToProp(rootProp, obs);
         }
       })(ok, opts.observers[ok]);
     }
@@ -251,7 +275,7 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
                 const targetName = findAssignedTargetName(body);
                 if (!targetName) return;
                 const replacementAst = parseSync(
-                  `Object.setPrototypeOf(${targetName}, new Proxy({}, { get(_, prop) { return ma[prop]; }, has(_, prop) { return prop in ma; } }));`
+                  `Object.setPrototypeOf(${targetName}, typeof Proxy === "function" ? new Proxy({}, { get(_, prop) { return ma[prop]; }, has(_, prop) { return prop in ma; } }) : ma);`
                 );
                 const stmt = replacementAst?.program.body[0];
                 if (stmt) {
@@ -274,6 +298,15 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
                   if (exprStmt?.type === 'ExpressionStatement') {
                     astPath.node.object = exprStmt.expression;
                   }
+                } else if (
+                  !computed &&
+                  isIdentifier(object) &&
+                  (object.name === 'globalThis' || object.name === 'window' || object.name === 'self') &&
+                  !astPath.scope.hasBinding(object.name, true) &&
+                  isIdentifier(property) &&
+                  property.name === 'wx'
+                ) {
+                  property.name = 'ma';
                 }
               },
               VariableDeclarator(astPath: NodePath<BabelTypes.VariableDeclarator>) {
