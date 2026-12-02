@@ -38,33 +38,16 @@ let webSimulatorProcess: ChildProcess | undefined;
 let simulatorWebviewPanel: vscode.WebviewPanel | undefined;
 let simulatorServerUrl: string | undefined;
 let currentSimulatorSourceDir: string | undefined;
-let pureMacleWatcher: vscode.FileSystemWatcher | undefined;
+let pureMacleWatcher: vscode.Disposable | undefined;
 let pureMacleRebuildTimer: NodeJS.Timeout | undefined;
 let isPureMacleRebuilding = false;
 let pendingPureMacleRebuild = false;
 let statusBarItem: vscode.StatusBarItem | undefined;
 
-function openSimulatorInsideVscode(url: string, context: vscode.ExtensionContext): void {
-  simulatorServerUrl = url;
-  if (simulatorWebviewPanel) {
-    simulatorWebviewPanel.reveal(vscode.ViewColumn.Two, true);
-    void simulatorWebviewPanel.webview.postMessage({ command: 'navigate', url });
-    return;
-  }
-
-  const panel = vscode.window.createWebviewPanel(
-    'macleSimulator',
-    'Macle Simulator',
-    { viewColumn: vscode.ViewColumn.Two, preserveFocus: true },
-    {
-      enableScripts: true,
-      retainContextWhenHidden: true,
-    }
-  );
-  simulatorWebviewPanel = panel;
-
+function buildSimulatorWebviewHtml(url: string): string {
   const escapedUrl = url.replace(/"/g, '&quot;');
-  panel.webview.html = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
+<!-- reload:${Date.now()} -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -326,29 +309,42 @@ function openSimulatorInsideVscode(url: string, context: vscode.ExtensionContext
     fitPhone();
 
     document.getElementById('reloadBtn').addEventListener('click', () => {
-      frame.src = frame.src;
+      vscode.postMessage({ command: 'reload' });
     });
     document.getElementById('browserBtn').addEventListener('click', () => {
       vscode.postMessage({ command: 'openInBrowser' });
     });
-    window.addEventListener('message', (event) => {
-      const msg = event.data;
-      if (!msg) return;
-      if (msg.command === 'reload') {
-        frame.src = frame.src;
-      } else if (msg.command === 'navigate' && msg.url) {
-        urlLabel.textContent = msg.url;
-        frame.src = msg.url;
-      }
-    });
   </script>
 </body>
 </html>`;
+}
+
+function openSimulatorInsideVscode(url: string, context: vscode.ExtensionContext): void {
+  simulatorServerUrl = url;
+  if (simulatorWebviewPanel) {
+    simulatorWebviewPanel.reveal(vscode.ViewColumn.Two, true);
+    simulatorWebviewPanel.webview.html = buildSimulatorWebviewHtml(url);
+    return;
+  }
+
+  const panel = vscode.window.createWebviewPanel(
+    'macleSimulator',
+    'Macle Simulator',
+    { viewColumn: vscode.ViewColumn.Two, preserveFocus: true },
+    {
+      enableScripts: true,
+      retainContextWhenHidden: true,
+    }
+  );
+  simulatorWebviewPanel = panel;
+  panel.webview.html = buildSimulatorWebviewHtml(url);
 
   panel.webview.onDidReceiveMessage(
     (msg: { command?: string }) => {
       if (msg?.command === 'openInBrowser' && simulatorServerUrl) {
         void vscode.env.openExternal(vscode.Uri.parse(simulatorServerUrl));
+      } else if (msg?.command === 'reload' && simulatorServerUrl && simulatorWebviewPanel) {
+        simulatorWebviewPanel.webview.html = buildSimulatorWebviewHtml(simulatorServerUrl);
       }
     },
     undefined,
@@ -475,17 +471,81 @@ function spawnOfficialSimulatorServer(
   });
 }
 
+function syncCompiledAppToComposeDebug(compileApp: string, debugApp: string): void {
+  try {
+    if (!fs.existsSync(compileApp) || !fs.existsSync(path.dirname(debugApp))) return;
+    fs.cpSync(compileApp, debugApp, { recursive: true, force: true });
+  } catch (err) {
+    outputChannel.appendLine(`[Macle] Failed to sync compiled app to compose debug dir: ${String(err)}`);
+  }
+}
+
+async function reloadSimulatorViaCdp(ports: number[]): Promise<void> {
+  const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch;
+  const WsCtor = (globalThis as unknown as { WebSocket?: typeof WebSocket }).WebSocket;
+  if (typeof fetchFn !== 'function' || typeof WsCtor !== 'function') return;
+
+  for (const p of ports) {
+    try {
+      const res = await fetchFn(`http://127.0.0.1:${p}/json`, {
+        signal: AbortSignal.timeout(400),
+      });
+      if (!res.ok) continue;
+      const targets = (await res.json()) as Array<{
+        type?: string;
+        webSocketDebuggerUrl?: string;
+      }>;
+      const webview = targets.find((t) => t.type === 'webview' && t.webSocketDebuggerUrl);
+      if (!webview?.webSocketDebuggerUrl) continue;
+
+      await new Promise<void>((resolve) => {
+        const ws = new WsCtor(webview.webSocketDebuggerUrl!);
+        const timer = setTimeout(() => {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          resolve();
+        }, 800);
+        ws.onopen = () => {
+          ws.send(
+            JSON.stringify({
+              id: 1,
+              method: 'Page.reload',
+              params: { ignoreCache: true },
+            })
+          );
+        };
+        ws.onmessage = () => {
+          clearTimeout(timer);
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          resolve();
+        };
+        ws.onerror = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    } catch {
+      // port not listening or not a CDP endpoint
+    }
+  }
+}
+
 function notifySimulatorReload(port = 30000): void {
   const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
   if (
-    openIn !== 'vscode' &&
-    !simulatorWebviewPanel &&
     webSimulatorProcess &&
     webSimulatorProcess.exitCode === null &&
     webSimulatorProcess.connected
   ) {
     try {
-      if (currentSimulatorSourceDir) {
+      if (openIn !== 'vscode' && !simulatorWebviewPanel && currentSimulatorSourceDir) {
         webSimulatorProcess.send(
           `show-simulator:${JSON.stringify({ onlyServer: true, compiledSourcePath: currentSimulatorSourceDir })}`
         );
@@ -496,9 +556,15 @@ function notifySimulatorReload(port = 30000): void {
       // ignore
     }
   }
-  if (simulatorWebviewPanel) {
-    void simulatorWebviewPanel.webview.postMessage({ command: 'reload' });
+  if (simulatorWebviewPanel && simulatorServerUrl) {
+    const activeUrl = simulatorServerUrl;
+    setTimeout(() => {
+      if (simulatorWebviewPanel) {
+        simulatorWebviewPanel.webview.html = buildSimulatorWebviewHtml(activeUrl);
+      }
+    }, 250);
   }
+  void reloadSimulatorViaCdp([port, 30002, 30003]);
   for (const p of [port, 30001, 30002]) {
     const req = http.request(
       {
@@ -508,9 +574,9 @@ function notifySimulatorReload(port = 30000): void {
         method: 'POST',
         timeout: 1000,
       },
-      () => {}
+      () => { }
     );
-    req.on('error', () => {});
+    req.on('error', () => { });
     req.end();
   }
 }
@@ -602,7 +668,7 @@ let toolkitInstallPromise: Promise<{
   officialExtensionInstalled: boolean;
 }> | undefined;
 
-class DownloadInterruptedError extends Error {}
+class DownloadInterruptedError extends Error { }
 
 function downloadToolkitAttempt(
   url: URL,
@@ -2034,10 +2100,10 @@ async function installPlatformSimulator(
   const expectedExecutable =
     platform === 'darwin'
       ? path.join(
-          officialSimulatorDirectory,
-          config.platforms.darwin.appName,
-          ...config.platforms.darwin.executableRelativePath
-        )
+        officialSimulatorDirectory,
+        config.platforms.darwin.appName,
+        ...config.platforms.darwin.executableRelativePath
+      )
       : path.join(officialSimulatorDirectory, config.platforms.win32.executableName);
   try {
     if ((await fs.promises.readFile(installMarker, 'utf8')) === platformArchiveName) {
@@ -2261,12 +2327,48 @@ async function offerToolkitRecovery(context: vscode.ExtensionContext, error: unk
   await ensureToolkitInstalled(context);
 }
 
+function isMacleAppRoot(dir: string): boolean {
+  return (
+    fs.existsSync(path.join(dir, 'src', 'manifest.json')) ||
+    fs.existsSync(path.join(dir, 'project.config.json')) ||
+    fs.existsSync(path.join(dir, 'dist', 'dev', 'mp-macle', 'app.json'))
+  );
+}
+
+function findMacleProjectRoot(startFilePath?: string): string | undefined {
+  const candidates: string[] = [];
+  if (startFilePath) candidates.push(startFilePath);
+  const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
+  if (activePath) candidates.push(activePath);
+
+  for (const item of candidates) {
+    let cur = fs.existsSync(item) && fs.statSync(item).isDirectory() ? item : path.dirname(item);
+    for (let i = 0; i < 8; i++) {
+      if (isMacleAppRoot(cur)) return cur;
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    const rootPath = folder.uri.fsPath;
+    if (isMacleAppRoot(rootPath)) return rootPath;
+    try {
+      for (const entry of fs.readdirSync(rootPath, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+        const sub = path.join(rootPath, entry.name);
+        if (isMacleAppRoot(sub)) return sub;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return undefined;
+}
+
 function projectRoot(): string | undefined {
-  const activeDocument = vscode.window.activeTextEditor?.document.uri;
-  const folder =
-    (activeDocument ? vscode.workspace.getWorkspaceFolder(activeDocument) : undefined) ??
-    vscode.workspace.workspaceFolders?.[0];
-  return folder?.uri.fsPath;
+  return findMacleProjectRoot() ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 }
 
 async function outputSignature(outputDir: string): Promise<string> {
@@ -2536,7 +2638,7 @@ function startCompiledOutputWatcher(
 
   autoConfigureMauiIfNeeded(root, context);
 
-  const { compileRoot, compileApp } = getMacleTargetPaths(root);
+  const { compileRoot, compileApp, debugApp } = getMacleTargetPaths(root);
   let simulatorOpened = !openOnFirstBuild;
 
   const triggerCompile = async () => {
@@ -2550,8 +2652,11 @@ function startCompiledOutputWatcher(
     try {
       const ok = await runMacleCompilerOnce(sourceDir, compileApp, context);
       if (ok) {
+        syncCompiledAppToComposeDebug(compileApp, debugApp);
         if (!simulatorOpened) {
           simulatorOpened = true;
+          await openMacleSimulator(compileRoot, context);
+        } else if (webSimulatorProcess && webSimulatorProcess.exitCode === null) {
           await openMacleSimulator(compileRoot, context);
         } else {
           notifySimulatorReload();
@@ -2567,22 +2672,60 @@ function startCompiledOutputWatcher(
     }
   };
 
-  const scheduleCompile = (uri: vscode.Uri) => {
-    const rel = path.relative(sourceDir, uri.fsPath);
+  const scheduleCompile = (filePath: string, delayMs = 1000) => {
+    const rel = path.relative(sourceDir, filePath);
     if (!rel || rel.startsWith('macle-report') || rel.startsWith('..')) return;
     if (pureMacleRebuildTimer) clearTimeout(pureMacleRebuildTimer);
     pureMacleRebuildTimer = setTimeout(() => {
       pureMacleRebuildTimer = undefined;
       void triggerCompile();
-    }, 500);
+    }, delayMs);
   };
 
   fs.mkdirSync(sourceDir, { recursive: true });
   const pattern = new vscode.RelativePattern(sourceDir, '**/*');
-  pureMacleWatcher = vscode.workspace.createFileSystemWatcher(pattern);
-  pureMacleWatcher.onDidChange(scheduleCompile);
-  pureMacleWatcher.onDidCreate(scheduleCompile);
-  pureMacleWatcher.onDidDelete(scheduleCompile);
+  const vsWatcher = vscode.workspace.createFileSystemWatcher(pattern);
+  vsWatcher.onDidChange((uri) => scheduleCompile(uri.fsPath));
+  vsWatcher.onDidCreate((uri) => scheduleCompile(uri.fsPath));
+  vsWatcher.onDidDelete((uri) => scheduleCompile(uri.fsPath));
+
+  // VS Code's FileSystemWatcher often ignores .gitignored `dist/` output;
+  // also attach Node's recursive fs.watch so `npm run dev:macle` changes always trigger reload.
+  let nodeWatcher: fs.FSWatcher | undefined;
+  try {
+    nodeWatcher = fs.watch(sourceDir, { recursive: true }, (_eventType, filename) => {
+      if (!filename) return;
+      scheduleCompile(path.join(sourceDir, filename.toString()));
+    });
+  } catch {
+    // recursive fs.watch unsupported on older platforms; vsWatcher remains active
+  }
+
+  // Also trigger on source file save so `dev:macle` + macle-compiler + simulator reload
+  // behaves identically to restarting the VS Code debugger.
+  const saveListener = vscode.workspace.onDidSaveTextDocument((doc) => {
+    const relFromRoot = path.relative(root, doc.uri.fsPath);
+    if (
+      !relFromRoot ||
+      relFromRoot.startsWith('..') ||
+      relFromRoot.startsWith('dist') ||
+      relFromRoot.startsWith('node_modules') ||
+      relFromRoot.startsWith('.git')
+    ) {
+      return;
+    }
+    if (pureMacleRebuildTimer) clearTimeout(pureMacleRebuildTimer);
+    pureMacleRebuildTimer = setTimeout(() => {
+      pureMacleRebuildTimer = undefined;
+      void triggerCompile();
+    }, 1600);
+  });
+
+  pureMacleWatcher = new vscode.Disposable(() => {
+    vsWatcher.dispose();
+    nodeWatcher?.close();
+    saveListener.dispose();
+  });
   updateStatusBarWatchState(true, false);
 
   if (openOnFirstBuild && fs.existsSync(path.join(sourceDir, 'app.json'))) {
@@ -2906,7 +3049,7 @@ async function startBuild(
 
   autoConfigureMauiIfNeeded(root, context);
 
-  const { compileRoot, compileApp } = getMacleTargetPaths(root);
+  const { compileRoot, compileApp, debugApp } = getMacleTargetPaths(root);
   const compiled = await runMacleCompilerOnce(outputDir, compileApp, context);
   if (!compiled) {
     void vscode.window.showErrorMessage(
@@ -2914,6 +3057,7 @@ async function startBuild(
     );
     return;
   }
+  syncCompiledAppToComposeDebug(compileApp, debugApp);
   await openMacleSimulator(compileRoot, context);
   startCompiledOutputWatcher(root, outputDir, context, false);
 }
@@ -3131,196 +3275,208 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     const diagnosticCollection = vscode.languages.createDiagnosticCollection('macle');
-  const diagnosticsFor = (document: vscode.TextDocument): void =>
-    updateDiagnostics(document, diagnosticCollection);
-  for (const document of vscode.workspace.textDocuments) diagnosticsFor(document);
+    const diagnosticsFor = (document: vscode.TextDocument): void =>
+      updateDiagnostics(document, diagnosticCollection);
+    for (const document of vscode.workspace.textDocuments) diagnosticsFor(document);
 
-  context.subscriptions.push(
-    diagnosticCollection,
-    vscode.workspace.onDidOpenTextDocument(diagnosticsFor),
-    vscode.workspace.onDidChangeTextDocument((event) => diagnosticsFor(event.document)),
-    vscode.languages.registerCodeActionsProvider(
-      [
+    context.subscriptions.push(
+      diagnosticCollection,
+      vscode.workspace.onDidOpenTextDocument(diagnosticsFor),
+      vscode.workspace.onDidChangeTextDocument((event) => diagnosticsFor(event.document)),
+      vscode.languages.registerCodeActionsProvider(
+        [
+          { language: 'vue' },
+          { language: 'javascript' },
+          { language: 'javascriptreact' },
+          { language: 'typescript' },
+          { language: 'typescriptreact' },
+        ],
+        codeActionProvider(),
+        { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }
+      ),
+      vscode.languages.registerCompletionItemProvider(
         { language: 'vue' },
-        { language: 'javascript' },
-        { language: 'javascriptreact' },
-        { language: 'typescript' },
-        { language: 'typescriptreact' },
-      ],
-      codeActionProvider(),
-      { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }
-    ),
-    vscode.languages.registerCompletionItemProvider(
-      { language: 'vue' },
-      componentCompletionProvider(),
-      '<',
-      '-',
-      ' '
-    )
-  );
+        componentCompletionProvider(),
+        '<',
+        '-',
+        ' '
+      )
+    );
 
-  const decorations = createConditionalDecorations(context);
-  const updateDecorations = (editor: vscode.TextEditor): void => decorations.update(editor);
-  for (const editor of vscode.window.visibleTextEditors) updateDecorations(editor);
-  context.subscriptions.push(
-    vscode.window.onDidChangeVisibleTextEditors((editors) => {
-      for (const editor of editors) updateDecorations(editor);
-    }),
-    vscode.workspace.onDidChangeTextDocument((event) => {
-      for (const editor of vscode.window.visibleTextEditors) {
-        if (editor.document === event.document) updateDecorations(editor);
-      }
-    })
-  );
+    const decorations = createConditionalDecorations(context);
+    const updateDecorations = (editor: vscode.TextEditor): void => decorations.update(editor);
+    for (const editor of vscode.window.visibleTextEditors) updateDecorations(editor);
+    context.subscriptions.push(
+      vscode.window.onDidChangeVisibleTextEditors((editors) => {
+        for (const editor of editors) updateDecorations(editor);
+      }),
+      vscode.workspace.onDidChangeTextDocument((event) => {
+        for (const editor of vscode.window.visibleTextEditors) {
+          if (editor.document === event.document) updateDecorations(editor);
+        }
+      })
+    );
 
-  const compileAndPreview = vscode.commands.registerCommand('macle.compileAndPreview', () =>
-    startBuild(true, context)
-  );
-  const buildAndRun = vscode.commands.registerCommand('macle.buildAndRun', () =>
-    startBuild(true, context)
-  );
-  const compileDev = vscode.commands.registerCommand('macle.compileDev', () =>
-    startBuild(false, context)
-  );
-  const compileRelease = vscode.commands.registerCommand('macle.compileRelease', () =>
-    compileReleaseBuild(context)
-  );
-  const openReport = vscode.commands.registerCommand('macle.openCompatibilityReport', async () => {
-    const root = projectRoot();
-    if (!root) {
-      void vscode.window.showErrorMessage('Open a uni-app project folder first.');
-      return;
-    }
-    await openCompatibilityReport(context, root, outputDirectory(root));
-  });
-  const setupMaui = vscode.commands.registerCommand('macle.configureMauiLibrary', () =>
-    configureMauiLibrary(context)
-  );
-  const createProject = vscode.commands.registerCommand('macle.createProject', () =>
-    createMacleProject()
-  );
-  const configureProjectRunAndDebug = vscode.commands.registerCommand(
-    'macle.configureRunAndDebug',
-    () => configureRunAndDebug()
-  );
-  const openWebSimulatorCommand = vscode.commands.registerCommand('macle.openWebSimulator', async () => {
-    const root = projectRoot();
-    if (!root) {
-      void vscode.window.showErrorMessage('Open a project folder first.');
-      return;
-    }
-    const targetPaths = getMacleTargetPaths(root);
-    const outputDir = fs.existsSync(targetPaths.debugApp)
-      ? targetPaths.debugApp
-      : outputDirectory(root);
-    await openWebSimulator(outputDir, context);
-  });
-  const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 20);
-  statusBar.text = '$(play) Macle Preview';
-  statusBar.tooltip = 'Build Pure Macle or uni-app and open in Macle Simulator';
-  statusBar.command = 'macle.compileAndPreview';
-  statusBarItem = statusBar;
-  if (vscode.workspace.workspaceFolders?.length) statusBar.show();
-
-  const startWatcherCommand = vscode.commands.registerCommand('macle.startWatcher', () => {
-    const root = projectRoot();
-    if (!root) {
-      void vscode.window.showErrorMessage('Open a project folder first.');
-      return;
-    }
-    startPureMacleWatcher(root, context);
-    void vscode.window.showInformationMessage(`Pure Macle file watcher active for ${root}`);
-  });
-
-  for (const folder of vscode.workspace.workspaceFolders ?? []) {
-    if (ensureUniMaclePluginInjected(folder.uri.fsPath)) {
-      outputChannel.appendLine(`Ensured Macle Vite plugin is injected in ${folder.uri.fsPath}`);
-    }
-  }
-
-  const resolveH5SimulatorDebugConfig = {
-    resolveDebugConfigurationWithSubstitutedVariables(
-      _folder: vscode.WorkspaceFolder | undefined,
-      debugConfiguration: vscode.DebugConfiguration
-    ): vscode.DebugConfiguration | undefined {
-      const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
-      if (
-        openIn === 'vscode' &&
-        typeof debugConfiguration.name === 'string' &&
-        debugConfiguration.name.includes('Macle') &&
-        typeof debugConfiguration.url === 'string'
-      ) {
-        openSimulatorInsideVscode(debugConfiguration.url, context);
-        // Cancel external Chrome launch so the H5 simulator stays inside VS Code's Webview panel.
-        return undefined;
-      }
-      return debugConfiguration;
-    },
-  };
-  const pwaChromeProvider = vscode.debug.registerDebugConfigurationProvider(
-    'pwa-chrome',
-    resolveH5SimulatorDebugConfig
-  );
-  const chromeProvider = vscode.debug.registerDebugConfigurationProvider(
-    'chrome',
-    resolveH5SimulatorDebugConfig
-  );
-
-  const debugSessionListener = vscode.debug.onDidStartDebugSession((session) => {
-    if (!session.name.includes('Macle')) return;
-    if (session.type === 'pwa-chrome') {
-      const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
-      const url = typeof session.configuration?.url === 'string' ? session.configuration.url : undefined;
-      if (openIn === 'vscode' && url) {
-        openSimulatorInsideVscode(url, context);
-      }
-      return;
-    }
-    const root = projectRoot();
-    if (root) {
-      ensureUniMaclePluginInjected(root);
-      if (detectProjectFramework(root) === 'pure-macle') {
-        startPureMacleWatcher(root, context);
-      } else {
-        startCompiledOutputWatcher(root, outputDirectory(root), context, true);
-      }
-    }
-  });
-
-  const taskListener = vscode.tasks.onDidStartTask((event) => {
-    if (event.execution.task.name.includes('Macle')) {
+    const compileAndPreview = vscode.commands.registerCommand('macle.compileAndPreview', () =>
+      startBuild(true, context)
+    );
+    const buildAndRun = vscode.commands.registerCommand('macle.buildAndRun', () =>
+      startBuild(true, context)
+    );
+    const compileDev = vscode.commands.registerCommand('macle.compileDev', () =>
+      startBuild(false, context)
+    );
+    const compileRelease = vscode.commands.registerCommand('macle.compileRelease', () =>
+      compileReleaseBuild(context)
+    );
+    const openReport = vscode.commands.registerCommand('macle.openCompatibilityReport', async () => {
       const root = projectRoot();
+      if (!root) {
+        void vscode.window.showErrorMessage('Open a uni-app project folder first.');
+        return;
+      }
+      await openCompatibilityReport(context, root, outputDirectory(root));
+    });
+    const setupMaui = vscode.commands.registerCommand('macle.configureMauiLibrary', () =>
+      configureMauiLibrary(context)
+    );
+    const createProject = vscode.commands.registerCommand('macle.createProject', () =>
+      createMacleProject()
+    );
+    const configureProjectRunAndDebug = vscode.commands.registerCommand(
+      'macle.configureRunAndDebug',
+      () => configureRunAndDebug()
+    );
+    const openWebSimulatorCommand = vscode.commands.registerCommand('macle.openWebSimulator', async () => {
+      const root = projectRoot();
+      if (!root) {
+        void vscode.window.showErrorMessage('Open a project folder first.');
+        return;
+      }
+      const targetPaths = getMacleTargetPaths(root);
+      const outputDir = fs.existsSync(targetPaths.debugApp)
+        ? targetPaths.debugApp
+        : outputDirectory(root);
+      await openWebSimulator(outputDir, context);
+    });
+    const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 20);
+    statusBar.text = '$(play) Macle Preview';
+    statusBar.tooltip = 'Build Pure Macle or uni-app and open in Macle Simulator';
+    statusBar.command = 'macle.compileAndPreview';
+    statusBarItem = statusBar;
+    if (vscode.workspace.workspaceFolders?.length) statusBar.show();
+
+    const startWatcherCommand = vscode.commands.registerCommand('macle.startWatcher', () => {
+      const root = projectRoot();
+      if (!root) {
+        void vscode.window.showErrorMessage('Open a project folder first.');
+        return;
+      }
+      startPureMacleWatcher(root, context);
+      void vscode.window.showInformationMessage(`Pure Macle file watcher active for ${root}`);
+    });
+
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      if (ensureUniMaclePluginInjected(folder.uri.fsPath)) {
+        outputChannel.appendLine(`Ensured Macle Vite plugin is injected in ${folder.uri.fsPath}`);
+      }
+    }
+
+    const initialRoot = findMacleProjectRoot();
+    if (initialRoot && detectProjectFramework(initialRoot) !== 'pure-macle') {
+      startCompiledOutputWatcher(initialRoot, outputDirectory(initialRoot), context, false);
+    }
+
+    const resolveH5SimulatorDebugConfig = {
+      resolveDebugConfigurationWithSubstitutedVariables(
+        _folder: vscode.WorkspaceFolder | undefined,
+        debugConfiguration: vscode.DebugConfiguration
+      ): vscode.DebugConfiguration | undefined {
+        const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
+        if (
+          openIn === 'vscode' &&
+          typeof debugConfiguration.name === 'string' &&
+          debugConfiguration.name.includes('Macle') &&
+          typeof debugConfiguration.url === 'string'
+        ) {
+          openSimulatorInsideVscode(debugConfiguration.url, context);
+          // Cancel external Chrome launch so the H5 simulator stays inside VS Code's Webview panel.
+          return undefined;
+        }
+        return debugConfiguration;
+      },
+    };
+    const pwaChromeProvider = vscode.debug.registerDebugConfigurationProvider(
+      'pwa-chrome',
+      resolveH5SimulatorDebugConfig
+    );
+    const chromeProvider = vscode.debug.registerDebugConfigurationProvider(
+      'chrome',
+      resolveH5SimulatorDebugConfig
+    );
+
+    const debugSessionListener = vscode.debug.onDidStartDebugSession((session) => {
+      if (!session.name.includes('Macle')) return;
+      if (session.type === 'pwa-chrome') {
+        const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
+        const url = typeof session.configuration?.url === 'string' ? session.configuration.url : undefined;
+        if (openIn === 'vscode' && url) {
+          openSimulatorInsideVscode(url, context);
+        }
+        return;
+      }
+      const sessionCwd =
+        typeof session.configuration?.cwd === 'string' && fs.existsSync(session.configuration.cwd)
+          ? session.configuration.cwd
+          : undefined;
+      const root =
+        (sessionCwd ? findMacleProjectRoot(sessionCwd) ?? sessionCwd : undefined) ??
+        (session.workspaceFolder ? findMacleProjectRoot(session.workspaceFolder.uri.fsPath) : undefined) ??
+        projectRoot();
       if (root) {
         ensureUniMaclePluginInjected(root);
+        if (detectProjectFramework(root) === 'pure-macle') {
+          startPureMacleWatcher(root, context);
+        } else {
+          startCompiledOutputWatcher(root, outputDirectory(root), context, true);
+        }
       }
-    }
-  });
+    });
 
-  context.subscriptions.push(
-    showWelcome,
-    compileAndPreview,
-    buildAndRun,
-    compileDev,
-    compileRelease,
-    openWebSimulatorCommand,
-    startWatcherCommand,
-    pwaChromeProvider,
-    chromeProvider,
-    debugSessionListener,
-    taskListener,
-    openReport,
-    setupMaui,
-    createProject,
-    configureProjectRunAndDebug,
-    statusBar,
-    vscode.workspace.onDidChangeWorkspaceFolders((event) => {
-      if (vscode.workspace.workspaceFolders?.length) statusBar.show();
-      else statusBar.hide();
-      for (const added of event.added) {
-        ensureUniMaclePluginInjected(added.uri.fsPath);
+    const taskListener = vscode.tasks.onDidStartTask((event) => {
+      if (event.execution.task.name.includes('Macle')) {
+        const root = projectRoot();
+        if (root) {
+          ensureUniMaclePluginInjected(root);
+        }
       }
-    })
-  );
+    });
+
+    context.subscriptions.push(
+      showWelcome,
+      compileAndPreview,
+      buildAndRun,
+      compileDev,
+      compileRelease,
+      openWebSimulatorCommand,
+      startWatcherCommand,
+      pwaChromeProvider,
+      chromeProvider,
+      debugSessionListener,
+      taskListener,
+      openReport,
+      setupMaui,
+      createProject,
+      configureProjectRunAndDebug,
+      statusBar,
+      vscode.workspace.onDidChangeWorkspaceFolders((event) => {
+        if (vscode.workspace.workspaceFolders?.length) statusBar.show();
+        else statusBar.hide();
+        for (const added of event.added) {
+          ensureUniMaclePluginInjected(added.uri.fsPath);
+        }
+      })
+    );
   } catch (error) {
     outputChannel.appendLine(`Macle extension activation failed: ${String(error)}`);
     void vscode.window.showErrorMessage(`Macle extension activation failed: ${String(error)}`);
