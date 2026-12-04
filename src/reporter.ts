@@ -42,6 +42,15 @@ interface ReportSummary {
   notsupport: number;
 }
 
+const UNI_RUNTIME_APIS = new Set([
+  'createApp',
+  'createPage',
+  'createComponent',
+  'createPluginApp',
+  'createSubpackageApp',
+  'createIndependentSubpackageApp',
+]);
+
 function getRuleDoc(rule?: Rule, preferTarget = true): string {
   if (!rule?.url) return '';
   return (preferTarget ? rule.url.target || rule.url.original : rule.url.original || rule.url.target) || '';
@@ -129,6 +138,8 @@ class MacleReporter {
     const apiRules = this.rules.apis || {};
 
     for (const [apiName, callInfo] of Object.entries(calledApis)) {
+      if (UNI_RUNTIME_APIS.has(apiName)) continue;
+
       if (callInfo.lines?.length) {
         this.apisLineMap[fileName] = this.apisLineMap[fileName] || {};
         this.apisLineMap[fileName][apiName] = callInfo.lines;

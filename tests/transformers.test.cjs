@@ -116,3 +116,21 @@ test('uniMaclePlugin generateBundle enables es6 by default and transforms .wxs t
   assert.equal(bundle['utils/helper.wxs'], undefined);
   assert.equal(bundle['utils/helper.sjs'].source, 'var sub = require("./sub.sjs");');
 });
+
+test('MacleReporter ignores uni-app runtime helpers like createComponent and createPage', () => {
+  const { MacleReporter } = require('../lib/reporter');
+  const rules = require('../lib/rules');
+  const reporter = new MacleReporter(rules, { isAutoOpenReport: false });
+
+  reporter.recordScript('games/flowfree/FlowFree.js', {
+    createComponent: { lines: [10], props: [] },
+  });
+  reporter.recordScript('pages/index/index.js', {
+    createPage: { lines: [20], props: [] },
+  });
+
+  assert.equal(reporter.transforms['games/flowfree/FlowFree.js'].status, 1);
+  assert.deepEqual(reporter.transforms['games/flowfree/FlowFree.js'].components, []);
+  assert.equal(reporter.transforms['pages/index/index.js'].status, 1);
+  assert.deepEqual(reporter.transforms['pages/index/index.js'].components, []);
+});
