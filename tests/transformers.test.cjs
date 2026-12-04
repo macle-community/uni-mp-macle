@@ -134,3 +134,33 @@ test('MacleReporter ignores uni-app runtime helpers like createComponent and cre
   assert.equal(reporter.transforms['pages/index/index.js'].status, 1);
   assert.deepEqual(reporter.transforms['pages/index/index.js'].components, []);
 });
+
+test('transformWxmlToMaml and Component wrapper route dynamic events through static __macle_ev_* dispatchers', () => {
+  const maml = transformWxmlToMaml('<view bindtap="{{cell.p}}" catchtouchmove="{{g}}">{{cell.p}}</view>');
+  assert.equal(
+    maml,
+    '<view bindtap="__macle_ev_tap" data-macle-ev-tap="{{cell.p}}" catchtouchmove="__macle_ev_touchmove" data-macle-ev-touchmove="{{g}}">{{cell.p}}</view>'
+  );
+
+  let capturedOpts = null;
+  const result = transformJsToMacle('Component({ methods: {} });');
+  const fn = new Function('Component', 'ma', result.code);
+  fn((opts) => {
+    capturedOpts = opts;
+    return opts;
+  }, {});
+
+  assert.equal(typeof capturedOpts.methods.__macle_ev_tap, 'function');
+  let calledWith = null;
+  const ctx = {
+    e6_1_0(e) {
+      calledWith = e;
+      return 42;
+    },
+  };
+  const ret = capturedOpts.methods.__macle_ev_tap.call(ctx, {
+    currentTarget: { dataset: { macleEvTap: 'e6_1_0' } },
+  });
+  assert.equal(ret, 42);
+  assert.deepEqual(calledWith, { currentTarget: { dataset: { macleEvTap: 'e6_1_0' } } });
+});

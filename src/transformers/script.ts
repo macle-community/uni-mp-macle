@@ -52,6 +52,23 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
   if (opts && (!opts.data || typeof opts.data !== "object")) {
     opts.data = {};
   }
+  if (opts) {
+    opts.methods = opts.methods || {};
+    var __macleEvs = ["tap","longpress","touchstart","touchmove","touchend","touchcancel","input","change","confirm","submit","focus","blur","scroll"];
+    for (var ei = 0; ei < __macleEvs.length; ei++) {
+      (function(evName, dsKey) {
+        var methodName = "__macle_ev_" + evName;
+        if (typeof opts.methods[methodName] !== "function") {
+          opts.methods[methodName] = function(e) {
+            var fnName = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset[dsKey];
+            if (fnName && typeof this[fnName] === "function") {
+              return this[fnName].call(this, e);
+            }
+          };
+        }
+      })(__macleEvs[ei], "macleEv" + __macleEvs[ei].charAt(0).toUpperCase() + __macleEvs[ei].slice(1));
+    }
+  }
   if (opts && opts.methods && typeof opts.methods.onLoad === "function" && opts.lifetimes && typeof opts.lifetimes.attached === "function") {
     var origOnLoad = opts.methods.onLoad;
     var origOnReady = opts.methods.onReady;
