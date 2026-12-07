@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### Compiler & Runtime (`@macle/uni-mp`)
+- **Modular API Parameter & Response Normalization (`src/transformers/adapters/`, `src/transformers/script.ts`):**
+  - `src/transformers/adapters/auth.ts`:
+    - `wx.login` → `ma.getAuthCode`: defaults `scopes` to `["AUTH_BASE"]` when omitted/empty and normalizes both `res.code` and `res.authCode` in `success` callbacks and returned Promises.
+    - `wx.getUserProfile` → `ma.getOpenUserInfo`: strips WeChat-only `lang` and `desc` options and ensures `res.userInfo` includes `{ nickName, avatarUrl, country }` defaults.
+  - `src/transformers/adapters/system.ts`:
+    - `wx.getSystemInfoSync` & `wx.getSystemInfo`: synthesizes missing `safeArea` (from `statusBarHeight`, `windowWidth`/`screenWidth`, `screenHeight`/`windowHeight`) and `platform` (from `system`) when absent.
+  - `src/transformers/adapters/sanitize-options.ts` & `src/transformers/adapters/index.ts`:
+    - Strips unsupported WeChat-only options for `request`, `navigateTo`, `showModal`, `compressImage`, and `getLocation`.
+  - `src/transformers/adapters/polyfills.ts`:
+    - Added pure-JS fallback polyfills (delegating to `ma.<api>` when present at runtime) for `base64ToArrayBuffer`, `arrayBufferToBase64`, `nextTick`, `canIUse`, `vibrateShort`, `vibrateLong`, and `reportAnalytics` (falling back to `ma.reportEvent`).
+  - `src/rules.ts`:
+    - Updated `cover-view`, `cover-image`, `map`, and `camera` from `status: 2` to `status: 0` to match Macle OpenDoc (`DSL_COMPONENT_LIST.md`).
+    - Audited `apis` against `DSL_API_LIST.md`: updated `reportPerformance` and `NodesRef` to `status: 0`, and added Macle OpenDoc APIs (`createWebviewContext`, `getAuthCode`, `getOpenUserInfo`, `getStatusBarHeight`, `isOnline`, `setCustomEvent`, `removeCustomEvent`, `capsuleStyle`, `setCapsuleShow`, `setSwipeBack`, `reportLog`, `cancelAuthorize`, `deauthorize`, `cancelTimer`, `createTimer`, `gotoBrowser`, `startPay`, `submitReport`, `getsmallappinfo`, `backgroundFetchData`) with `status: 0`.
+  - `src/transformers/style.ts` & `src/index.ts`:
+    - Added `rem` → `rpx` conversion in `transformWxssToMass` (enabled by default at `32rpx` per `1rem`, configurable via `rem2rpx?: boolean | number`).
+    - Added `injectAppMassFixes` to prepend `page { height: 100%; }` to `app.mass` during `generateBundle`.
+  - Added unit tests in `tests/transformers.test.cjs` covering `wx.login`, `wx.getUserProfile`, `wx.getSystemInfoSync`, `wx.request`, fallback polyfills, `rem2rpx`, and `app.mass` injection.
+
+### VS Code Extension (`vscode-macle-uni-mp`)
+- **Partial API Field Warnings (`vscode-macle-uni-mp/src/diagnostics.ts`):**
+  - Added `partial-api-field:<apiName>` `Warning` diagnostics (surfaced in the VS Code **Problems** window) when calling `status === 1` APIs with unsupported input options (e.g. `uni.request({ enableHttp2: true })`, `uni.navigateTo({ routeType })`, `uni.showModal({ placeholderText })`) or accessing missing return-value fields via `success(res)` callbacks, destructuring, or variable assignments (e.g. `res.safeArea`, `res.cookies`).
+  - Enabled **Open reference** and **Wrap in `#ifndef MP-MACLE`** quick fixes for `partial-api-field` diagnostics.
+
+### AI Development Skill (`skill/`)
+- Added the `uniapp-macle` skill suite in `skill/SKILL.md` and `skill/references/` (`project-setup-and-config.md`, `vue3-and-templates.md`, `components-and-maui.md`, `apis-and-auth.md`, `debugging-and-verification.md`).
+
 ## 1.0.1-beta.0 / VS Code Extension 1.0.4-beta.0 (2026-11-30)
 
 Branch: `beta/1.0.4-beta.0`  

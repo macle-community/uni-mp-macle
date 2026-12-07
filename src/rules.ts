@@ -3498,7 +3498,7 @@ export const apis = {
     "body": {}
   },
   "reportPerformance": {
-    "status": 2,
+    "status": 0,
     "desc": "小程序测速上报",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/api/base/performance/wx.reportPerformance.html",
@@ -3805,7 +3805,7 @@ export const apis = {
     "body": {}
   },
   "NodesRef": {
-    "status": 2,
+    "status": 0,
     "desc": "用于获取 WXML 节点信息的对象",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/api/wxml/NodesRef.html",
@@ -4272,7 +4272,27 @@ export const apis = {
       "target": ""
     },
     "body": {}
-  }
+  },
+  "createWebviewContext": { "status": 0, "desc": "Create a WebviewContext object for web-view messaging", "body": {} },
+  "getAuthCode": { "status": 0, "desc": "Obtain user authorization code (login credential)", "body": {} },
+  "getOpenUserInfo": { "status": 0, "desc": "Obtain user public information", "body": {} },
+  "getStatusBarHeight": { "status": 0, "desc": "Get status bar height", "body": {} },
+  "isOnline": { "status": 0, "desc": "Determine current network connection status", "body": {} },
+  "setCustomEvent": { "status": 0, "desc": "Register a mini program custom event", "body": {} },
+  "removeCustomEvent": { "status": 0, "desc": "Remove a mini program custom event listener", "body": {} },
+  "capsuleStyle": { "status": 0, "desc": "Set the capsule style", "body": {} },
+  "setCapsuleShow": { "status": 0, "desc": "Set whether to hide the capsule", "body": {} },
+  "setSwipeBack": { "status": 0, "desc": "Configure swipe-back gesture", "body": {} },
+  "reportLog": { "status": 0, "desc": "Custom log reporting interface", "body": {} },
+  "cancelAuthorize": { "status": 0, "desc": "Cancel part of mini program authorization", "body": {} },
+  "deauthorize": { "status": 0, "desc": "Cancel all mini program authorization", "body": {} },
+  "cancelTimer": { "status": 0, "desc": "Cancel countdown timer", "body": {} },
+  "createTimer": { "status": 0, "desc": "Create countdown timer", "body": {} },
+  "gotoBrowser": { "status": 0, "desc": "Jump to a third-party app/browser", "body": {} },
+  "startPay": { "status": 0, "desc": "Start Macle payment", "body": {} },
+  "submitReport": { "status": 0, "desc": "Submit report", "body": {} },
+  "getsmallappinfo": { "status": 0, "desc": "Query basic mini program info", "body": {} },
+  "backgroundFetchData": { "status": 0, "desc": "Get pre-fetched background data", "body": {} }
 } as Record<string, Rule>;
 
 export const components = {
@@ -4339,7 +4359,7 @@ export const components = {
   },
   "cover-image": {
     "type": 0,
-    "status": 2,
+    "status": 0,
     "name": "覆盖在原生组件之上的图片视图",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/component/cover-image.html",
@@ -4349,7 +4369,7 @@ export const components = {
   },
   "cover-view": {
     "type": 0,
-    "status": 2,
+    "status": 0,
     "name": "覆盖在原生组件之上的文本视图。",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/component/cover-view.html",
@@ -4868,7 +4888,7 @@ export const components = {
   },
   "camera": {
     "type": 0,
-    "status": 2,
+    "status": 0,
     "name": "系统相机",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/component/camera.html",
@@ -5055,7 +5075,7 @@ export const components = {
   "map": {
     "name": "地图",
     "type": 0,
-    "status": 2,
+    "status": 0,
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/component/map.html",
       "target": ""

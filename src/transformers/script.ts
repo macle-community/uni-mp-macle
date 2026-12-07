@@ -1,6 +1,7 @@
 import { parseSync, transformSync } from '@babel/core';
 import type { NodePath, PluginObj, types as BabelTypes } from '@babel/core';
 import { API_RENAME_MAP, CONTEXT_MANAGERS, PARAM_RENAME_MAP } from '../rules';
+import { getWxApiAdapterSource } from './adapters';
 import type { CalledApis } from '../types';
 
 type CallNode = BabelTypes.CallExpression | BabelTypes.OptionalCallExpression;
@@ -363,6 +364,20 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
 
             if (objName !== WX_GLOBAL || astPath.scope.hasBinding(WX_GLOBAL)) return;
             recordAndRenameWxApi(callee, args, propName, sourceLine, calledApis);
+
+            const adapterSource = getWxApiAdapterSource(propName);
+            if (adapterSource) {
+              const adapterExpr = parseExpression(adapterSource);
+              if (adapterExpr) {
+                const wrappedCall: BabelTypes.CallExpression = {
+                  type: CALL_EXPRESSION_TYPE,
+                  callee: adapterExpr,
+                  arguments: args,
+                };
+                astPath.replaceWith(wrappedCall);
+                astPath.skip();
+              }
+            }
           };
 
           return {

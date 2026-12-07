@@ -4,14 +4,18 @@ import type { ParserPlugin } from '@babel/parser';
 import { getMacleComponentDocUrl } from '../../src/component-docs';
 import { apis, components } from '../../src/rules';
 
+type DiagnosticCode = 'unsupported-api' | 'partial-api-field' | 'unsupported-component';
+
 interface DiagnosticDetails {
   kind: 'api' | 'component';
+  code: DiagnosticCode;
   name: string;
   doc: string;
 }
 
 type CallNode = BabelTypes.CallExpression | BabelTypes.OptionalCallExpression;
 type MemberNode = BabelTypes.MemberExpression | BabelTypes.OptionalMemberExpression;
+type RulePropsMap = Record<string, Record<string, any>>;
 
 function disabledLines(text: string): Set<number> {
   const disabled = new Set<number>();
@@ -63,10 +67,136 @@ function addDiagnostic(
 ): void {
   const diagnostic = new vscode.Diagnostic(range, message, vscode.DiagnosticSeverity.Warning);
   diagnostic.source = 'Macle';
-  diagnostic.code = `${details.kind === 'api' ? 'unsupported-api' : 'unsupported-component'}:${details.name}`;
+  diagnostic.code = `${details.code}:${details.name}`;
 
   const existing = collection.get(document.uri) ?? [];
   collection.set(document.uri, [...existing, diagnostic]);
+}
+
+function getRulePropsMap(section: unknown): RulePropsMap | undefined {
+  if (!section || typeof section !== 'object') return undefined;
+  const record = section as Record<string, unknown>;
+  const target =
+    record.props && typeof record.props === 'object'
+      ? (record.props as Record<string, unknown>)
+      : record;
+  const entries = Object.entries(target).filter(
+    ([, val]) => val !== null && typeof val === 'object'
+  );
+  return entries.length > 0 ? (Object.fromEntries(entries) as RulePropsMap) : undefined;
+}
+
+function extractFieldDesc(propRule: Record<string, any> | undefined, fallback: string): string {
+  if (!propRule) return fallback;
+  if (typeof propRule.desc === 'string' && propRule.desc) return propRule.desc;
+  if (typeof propRule.msg === 'string' && propRule.msg) return propRule.msg;
+  if (propRule.type && typeof propRule.type === 'object' && typeof propRule.type.desc === 'string' && propRule.type.desc) {
+    return propRule.type.desc;
+  }
+  return fallback;
+}
+
+function getStaticPropName(node: BabelTypes.Node | undefined | null, computed: boolean): string | undefined {
+  if (!node) return undefined;
+  if (!computed && node.type === 'Identifier') return node.name;
+  if (node.type === 'StringLiteral' || node.type === 'NumericLiteral') return String(node.value);
+  return undefined;
+}
+
+function resolveUniApiCall(
+  node: BabelTypes.Node | null | undefined,
+  scope: NodePath['scope']
+): { apiName: string; member: MemberNode; args: CallNode['arguments'] } | undefined {
+  let target = node;
+  if (target?.type === 'AwaitExpression') target = target.argument;
+  if (target?.type !== 'CallExpression' && target?.type !== 'OptionalCallExpression') return undefined;
+
+  const callee = target.callee;
+  if (callee.type !== 'MemberExpression' && callee.type !== 'OptionalMemberExpression') return undefined;
+  const member = callee as MemberNode;
+  if (member.object.type !== 'Identifier') return undefined;
+  const objectName = member.object.name;
+  if ((objectName !== 'uni' && objectName !== 'wx') || scope.hasBinding(objectName)) return undefined;
+
+  const apiName = getStaticPropName(member.property, member.computed);
+  if (!apiName) return undefined;
+  return { apiName, member, args: target.arguments };
+}
+
+function warnOnNodeRange(
+  document: vscode.TextDocument,
+  blockOffset: number,
+  disabled: Set<number>,
+  collection: vscode.DiagnosticCollection,
+  node: BabelTypes.Node,
+  message: string,
+  details: DiagnosticDetails
+): void {
+  if (node.start == null || node.end == null) return;
+  const start = document.positionAt(blockOffset + node.start);
+  if (disabled.has(start.line)) return;
+  const end = document.positionAt(blockOffset + node.end);
+  addDiagnostic(collection, document, new vscode.Range(start, end), message, details);
+}
+
+function warnOnResultAccess(
+  paramOrId: BabelTypes.Node | undefined | null,
+  scope: NodePath['scope'] | undefined,
+  returnProps: RulePropsMap,
+  apiName: string,
+  doc: string,
+  document: vscode.TextDocument,
+  blockOffset: number,
+  disabled: Set<number>,
+  collection: vscode.DiagnosticCollection
+): void {
+  if (!paramOrId) return;
+
+  if (paramOrId.type === 'ObjectPattern') {
+    for (const prop of paramOrId.properties) {
+      if (prop.type !== 'ObjectProperty') continue;
+      const key = getStaticPropName(prop.key, prop.computed);
+      if (!key || !returnProps[key]) continue;
+      const desc = extractFieldDesc(returnProps[key], 'This return field is missing or differs on Macle.');
+      warnOnNodeRange(
+        document,
+        blockOffset,
+        disabled,
+        collection,
+        prop.key,
+        `${apiName} result.${key}: ${desc}`,
+        { kind: 'api', code: 'partial-api-field', name: apiName, doc }
+      );
+    }
+    return;
+  }
+
+  if (paramOrId.type === 'Identifier' && scope) {
+    const binding = scope.getBinding(paramOrId.name);
+    if (!binding) return;
+    for (const refPath of binding.referencePaths) {
+      const parent = refPath.parentPath?.node;
+      if (
+        !parent ||
+        (parent.type !== 'MemberExpression' && parent.type !== 'OptionalMemberExpression') ||
+        parent.object !== refPath.node
+      ) {
+        continue;
+      }
+      const key = getStaticPropName(parent.property, parent.computed);
+      if (!key || !returnProps[key]) continue;
+      const desc = extractFieldDesc(returnProps[key], 'This return field is missing or differs on Macle.');
+      warnOnNodeRange(
+        document,
+        blockOffset,
+        disabled,
+        collection,
+        parent.property,
+        `${apiName} result.${key}: ${desc}`,
+        { kind: 'api', code: 'partial-api-field', name: apiName, doc }
+      );
+    }
+  }
 }
 
 function scanScript(
@@ -76,50 +206,121 @@ function scanScript(
   collection: vscode.DiagnosticCollection
 ): void {
   const inspectCall = (astPath: NodePath<CallNode>): void => {
-    const callee = astPath.node.callee;
-    if (
-      callee.type !== 'MemberExpression' &&
-      callee.type !== 'OptionalMemberExpression'
-    ) {
+    const resolved = resolveUniApiCall(astPath.node, astPath.scope);
+    if (!resolved) return;
+
+    const { apiName, member, args } = resolved;
+    const rule = apis[apiName];
+    if (!rule) return;
+
+    const doc = rule.url?.target || rule.url?.original || '';
+
+    if (rule.status === 2) {
+      const explanation =
+        typeof rule.body?.msg === 'string'
+          ? rule.body.msg
+          : typeof rule.desc === 'string'
+            ? rule.desc
+            : 'This API is not supported by Macle.';
+      warnOnNodeRange(
+        document,
+        block.offset,
+        disabled,
+        collection,
+        member.property,
+        `${apiName}: ${explanation}`,
+        { kind: 'api', code: 'unsupported-api', name: apiName, doc }
+      );
       return;
     }
 
-    const member = callee as MemberNode;
-    if (member.object.type !== 'Identifier') return;
-    const objectName = member.object.name;
-    if ((objectName !== 'uni' && objectName !== 'wx') || astPath.scope.hasBinding(objectName)) {
-      return;
-    }
+    if (rule.status !== 1) return;
 
-    const apiName =
-      !member.computed && member.property.type === 'Identifier'
-        ? member.property.name
-        : member.computed && member.property.type === 'StringLiteral'
-          ? member.property.value
-          : undefined;
-    const rule = apiName ? apis[apiName] : undefined;
-    if (!apiName || rule?.status !== 2 || !member.property.loc) return;
+    const optionsArg = args[0];
+    if (optionsArg?.type !== 'ObjectExpression') return;
 
-    const start = document.positionAt(block.offset + member.property.start!);
-    const end = document.positionAt(block.offset + member.property.end!);
-    if (disabled.has(start.line)) return;
+    const paramProps = getRulePropsMap(rule.body?.params);
+    const returnProps = getRulePropsMap(rule.body?.returnValue);
 
-    const explanation =
-      typeof rule.body?.msg === 'string'
-        ? rule.body.msg
-        : typeof rule.desc === 'string'
-          ? rule.desc
-          : 'This API is not supported by Macle.';
-    addDiagnostic(
-      collection,
-      document,
-      new vscode.Range(start, end),
-      `${apiName}: ${explanation}`,
-      {
-        kind: 'api',
-        name: apiName,
-        doc: rule.url?.target || rule.url?.original || '',
+    for (const prop of optionsArg.properties) {
+      if (prop.type === 'ObjectProperty') {
+        const key = getStaticPropName(prop.key, prop.computed);
+        if (key && paramProps?.[key]) {
+          const desc = extractFieldDesc(paramProps[key], 'This parameter is not supported or differs on Macle.');
+          warnOnNodeRange(
+            document,
+            block.offset,
+            disabled,
+            collection,
+            prop.key,
+            `${apiName}.${key}: ${desc}`,
+            { kind: 'api', code: 'partial-api-field', name: apiName, doc }
+          );
+        }
+
+        if (
+          key === 'success' &&
+          returnProps &&
+          (prop.value.type === 'FunctionExpression' || prop.value.type === 'ArrowFunctionExpression')
+        ) {
+          const fnPath = astPath.get(`arguments.0.properties.${optionsArg.properties.indexOf(prop)}.value`) as NodePath<
+            BabelTypes.FunctionExpression | BabelTypes.ArrowFunctionExpression
+          >;
+          warnOnResultAccess(
+            prop.value.params[0],
+            fnPath?.scope,
+            returnProps,
+            apiName,
+            doc,
+            document,
+            block.offset,
+            disabled,
+            collection
+          );
+        }
+      } else if (prop.type === 'ObjectMethod') {
+        const key = getStaticPropName(prop.key, prop.computed);
+        if (key === 'success' && returnProps) {
+          const fnPath = astPath.get(`arguments.0.properties.${optionsArg.properties.indexOf(prop)}`) as NodePath<
+            BabelTypes.ObjectMethod
+          >;
+          warnOnResultAccess(
+            prop.params[0],
+            fnPath?.scope,
+            returnProps,
+            apiName,
+            doc,
+            document,
+            block.offset,
+            disabled,
+            collection
+          );
+        }
       }
+    }
+  };
+
+  const inspectVariable = (astPath: NodePath<BabelTypes.VariableDeclarator>): void => {
+    const resolved = resolveUniApiCall(astPath.node.init, astPath.scope);
+    if (!resolved) return;
+
+    const rule = apis[resolved.apiName];
+    if (rule?.status !== 1) return;
+
+    const returnProps = getRulePropsMap(rule.body?.returnValue);
+    if (!returnProps) return;
+
+    const doc = rule.url?.target || rule.url?.original || '';
+    warnOnResultAccess(
+      astPath.node.id,
+      astPath.scope,
+      returnProps,
+      resolved.apiName,
+      doc,
+      document,
+      block.offset,
+      disabled,
+      collection
     );
   };
 
@@ -134,6 +335,7 @@ function scanScript(
           visitor: {
             CallExpression: inspectCall,
             OptionalCallExpression: inspectCall,
+            VariableDeclarator: inspectVariable,
           },
         }),
       ],
@@ -223,6 +425,7 @@ function scanComponents(
         `${componentName}: ${explanation}`,
         {
           kind: 'component',
+          code: 'unsupported-component',
           name: componentName,
           doc: getMacleComponentDocUrl(componentName),
         }
@@ -235,12 +438,15 @@ export function getDiagnosticDetails(diagnostic: vscode.Diagnostic): DiagnosticD
   if (typeof diagnostic.code !== 'string') return undefined;
   const [code, name] = diagnostic.code.split(':', 2);
   if (!name) return undefined;
-  const kind = code === 'unsupported-api' ? 'api' : code === 'unsupported-component' ? 'component' : undefined;
-  if (!kind) return undefined;
+  if (code !== 'unsupported-api' && code !== 'partial-api-field' && code !== 'unsupported-component') {
+    return undefined;
+  }
+  const kind = code === 'unsupported-component' ? 'component' : 'api';
   const rule = kind === 'api' ? apis[name] : components[name];
   if (!rule) return undefined;
   return {
     kind,
+    code,
     name,
     doc:
       kind === 'component'

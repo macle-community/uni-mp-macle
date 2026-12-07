@@ -3,7 +3,7 @@ import path = require('path');
 import fsExtra = require('@macle/fs-extra');
 import type { Plugin } from 'vite';
 import { transformWxmlToMaml } from './transformers/template';
-import { transformWxssToMass } from './transformers/style';
+import { injectAppMassFixes, transformWxssToMass } from './transformers/style';
 import { transformJsToMacle } from './transformers/script';
 import { MacleReporter } from './reporter';
 import { apis, components, globalconfig, pageconfig } from './rules';
@@ -14,6 +14,7 @@ interface MaclePluginOptions {
   forceMacleOutDir?: boolean;
   isAutoOpenReport?: boolean;
   lan?: string;
+  rem2rpx?: boolean | number;
   sourceMaps?: boolean;
   viewTemplateDir?: string;
 }
@@ -153,7 +154,17 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
           renameBundleAsset(bundle, fileName, fileName.replace(/\.wxml$/, '.maml'), assetOrChunk, transformWxmlToMaml);
         } else if (fileName.endsWith('.wxss') && 'source' in assetOrChunk) {
           reporter.recordStyle(fileName);
-          renameBundleAsset(bundle, fileName, fileName.replace(/\.wxss$/, '.mass'), assetOrChunk, transformWxssToMass);
+          const isAppWxss = fileName === 'app.wxss';
+          renameBundleAsset(
+            bundle,
+            fileName,
+            fileName.replace(/\.wxss$/, '.mass'),
+            assetOrChunk,
+            (raw) => {
+              const transformed = transformWxssToMass(raw, { rem2rpx: userOptions.rem2rpx });
+              return isAppWxss ? injectAppMassFixes(transformed) : transformed;
+            }
+          );
         } else if (fileName.endsWith('.wxs')) {
           renameBundleAsset(bundle, fileName, fileName.replace(/\.wxs$/, '.sjs'), assetOrChunk, (raw) =>
             raw.replace(/\.wxs(?=["'])/g, '.sjs')

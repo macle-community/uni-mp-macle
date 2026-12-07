@@ -37,7 +37,7 @@ test('transformJsToMacle rewrites wx, globalThis.wx, wx.$cache, and for..in wx',
   assert.match(code, /globalThis\.ma \|\| window\.ma \|\| self\.ma/);
   assert.match(code, /globalThis\.wx = newWx/);
   assert.match(code, /__macleUniCache.*\)\.\$flag = true/);
-  assert.match(code, /ma\.getAuthCode\(\{\}\)/);
+  assert.match(code, /ma\.getAuthCode\(/);
   assert.match(code, /typeof Proxy === "function"/);
   assert.ok(calledApis.login);
 });
@@ -163,4 +163,184 @@ test('transformWxmlToMaml and Component wrapper route dynamic events through sta
   });
   assert.equal(ret, 42);
   assert.deepEqual(calledWith, { currentTarget: { dataset: { macleEvTap: 'e6_1_0' } } });
+});
+
+test('transformJsToMacle wraps wx.login to ma.getAuthCode with default scopes and both code and authCode', async () => {
+  const input = `
+    function runCallback() {
+      let out;
+      wx.login({
+        success(res) {
+          out = res;
+        }
+      });
+      return out;
+    }
+    function runPromise() {
+      return wx.login({ scopes: ['AUTH_USER'] });
+    }
+  `;
+  const { code, calledApis } = transformJsToMacle(input, 'login.js');
+  assert.ok(calledApis.login);
+
+  const calls = [];
+  const sandbox = {
+    ma: {
+      getAuthCode(opts) {
+        calls.push(opts);
+        if (typeof opts.success === 'function') {
+          opts.success({ errMsg: 'getAuthCode: ok', authCode: 'macle_auth_123' });
+          return undefined;
+        }
+        return Promise.resolve({ errMsg: 'getAuthCode: ok', authCode: 'macle_promise_456' });
+      },
+    },
+  };
+  vm.runInNewContext(code, sandbox);
+
+  const cbRes = sandbox.runCallback();
+  assert.deepEqual(Array.from(calls[0].scopes), ['AUTH_BASE']);
+  assert.equal(cbRes.authCode, 'macle_auth_123');
+  assert.equal(cbRes.code, 'macle_auth_123');
+
+  const pRes = await sandbox.runPromise();
+  assert.deepEqual(Array.from(calls[1].scopes), ['AUTH_USER']);
+  assert.equal(pRes.authCode, 'macle_promise_456');
+  assert.equal(pRes.code, 'macle_promise_456');
+});
+
+test('transformJsToMacle adapters normalize getUserProfile, getSystemInfoSync, and strip unsupported options', () => {
+  const input = `
+    function testUserProfile() {
+      let profile;
+      wx.getUserProfile({
+        desc: 'For display',
+        lang: 'en',
+        success(res) { profile = res; }
+      });
+      return profile;
+    }
+    function testSysInfo() {
+      return wx.getSystemInfoSync();
+    }
+    function testRequest() {
+      return wx.request({ url: 'https://example.com', enableHttp2: true, enableCache: true, method: 'GET' });
+    }
+  `;
+  const { code } = transformJsToMacle(input, 'adapters.js');
+
+  let capturedProfileOpts = null;
+  let capturedReqOpts = null;
+  const sandbox = {
+    ma: {
+      getOpenUserInfo(opts) {
+        capturedProfileOpts = opts;
+        opts.success({ errMsg: 'getOpenUserInfo: ok', userInfo: { nickName: 'Abebe' } });
+      },
+      getSystemInfoSync() {
+        return { statusBarHeight: 24, windowWidth: 375, screenHeight: 812, system: 'Android 13' };
+      },
+      request(opts) {
+        capturedReqOpts = opts;
+        return 'ok';
+      },
+    },
+  };
+  vm.runInNewContext(code, sandbox);
+
+  const profileRes = sandbox.testUserProfile();
+  assert.equal(capturedProfileOpts.desc, undefined);
+  assert.equal(capturedProfileOpts.lang, undefined);
+  assert.equal(profileRes.userInfo.nickName, 'Abebe');
+  assert.equal(profileRes.userInfo.avatarUrl, '');
+
+  const sysRes = sandbox.testSysInfo();
+  assert.deepEqual(JSON.parse(JSON.stringify(sysRes.safeArea)), {
+    left: 0,
+    right: 375,
+    top: 24,
+    bottom: 812,
+    width: 375,
+    height: 788,
+  });
+  assert.equal(sysRes.platform, 'android');
+
+  sandbox.testRequest();
+  assert.equal(capturedReqOpts.url, 'https://example.com');
+  assert.equal(capturedReqOpts.method, 'GET');
+  assert.equal('enableHttp2' in capturedReqOpts, false);
+  assert.equal('enableCache' in capturedReqOpts, false);
+});
+
+test('transformJsToMacle polyfills base64, nextTick, canIUse, vibrateShort, and reportAnalytics when absent on ma', async () => {
+  const input = `
+    function roundTripBase64() {
+      const buf = wx.base64ToArrayBuffer('SGVsbG8=');
+      return wx.arrayBufferToBase64(buf);
+    }
+    function testCanIUse() {
+      return wx.canIUse('button.open-type.getUserInfo');
+    }
+    function testVibrate() {
+      return wx.vibrateShort({ type: 'light' });
+    }
+    function testAnalytics() {
+      wx.reportAnalytics('purchase', { amount: 10 });
+    }
+    function testNextTick(cb) {
+      wx.nextTick(cb);
+    }
+  `;
+  const { code } = transformJsToMacle(input, 'polyfills.js');
+
+  const reported = [];
+  const sandbox = {
+    ma: {
+      reportEvent(payload) {
+        reported.push(payload);
+      },
+    },
+    Uint8Array,
+    ArrayBuffer,
+    Promise,
+    setTimeout,
+  };
+  vm.runInNewContext(code, sandbox);
+
+  assert.equal(sandbox.roundTripBase64(), 'SGVsbG8=');
+  assert.equal(sandbox.testCanIUse(), false);
+  const vibRes = await sandbox.testVibrate();
+  assert.equal(vibRes.errMsg, 'vibrateShort:ok');
+
+  sandbox.testAnalytics();
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0].eventId, 'purchase');
+  assert.equal(reported[0].data.amount, 10);
+
+  let ticked = false;
+  sandbox.testNextTick(() => {
+    ticked = true;
+  });
+  await Promise.resolve();
+  assert.equal(ticked, true);
+});
+
+test('transformWxssToMass converts rem to rpx and uniMaclePlugin injects page height into app.mass', () => {
+  const input = '.card { padding: 0.5rem 1rem; margin-top: -0.25rem; font-size: .75rem; }';
+  assert.equal(
+    transformWxssToMass(input),
+    '.card { padding: 16rpx 32rpx; margin-top: -8rpx; font-size: 24rpx; }'
+  );
+  assert.equal(transformWxssToMass(input, { rem2rpx: false }), input);
+
+  const plugin = uniMaclePlugin({ isAutoOpenReport: false });
+  const bundle = {
+    'app.wxss': { type: 'asset', fileName: 'app.wxss', source: '.app { padding: 1rem; }' },
+    'pages/index/index.wxss': { type: 'asset', fileName: 'pages/index/index.wxss', source: '.p { margin: 1rem; }' },
+  };
+  plugin.generateBundle.call({}, {}, bundle);
+
+  assert.match(bundle['app.mass'].source, /^page \{\n  height: 100%;\n\}/);
+  assert.match(bundle['app.mass'].source, /\.app \{ padding: 32rpx; \}/);
+  assert.equal(bundle['pages/index/index.mass'].source, '.p { margin: 32rpx; }');
 });
