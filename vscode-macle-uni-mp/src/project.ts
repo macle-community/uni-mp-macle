@@ -393,8 +393,8 @@ function addPluginToConfig(
   commonJs: boolean
 ): string | undefined {
   const imported = commonJs
-    ? config.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\((['"])@macle\/uni-mp\2\)/)
-    : config.match(/import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])@macle\/uni-mp\2/);
+    ? config.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\((['"])@macle(?:-community)?\/uni-mp\2\)/)
+    : config.match(/import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])@macle(?:-community)?\/uni-mp\2/);
   const bundledImport = commonJs
     ? config.match(
         /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\((['"])[^'"]*macle-uni-mp\.cjs\2\)/
@@ -407,7 +407,7 @@ function addPluginToConfig(
 
   if (imported) {
     pluginName = imported[1];
-    next = next.replace(imported[0], imported[0].replace('@macle/uni-mp', pluginImport));
+    next = next.replace(imported[0], imported[0].replace(/@macle(?:-community)?\/uni-mp/, pluginImport));
   } else if (bundledImport) {
     pluginName = bundledImport[1];
   } else {
@@ -488,7 +488,10 @@ export function ensureUniMaclePluginInjected(root: string): boolean {
     const content = fs.readFileSync(configPath, 'utf8');
     const corePath = path.join(__dirname, 'macle-uni-mp.cjs');
     const cachedPlugin = path.join(root, 'node_modules', '.cache', 'macle-uni-mp.cjs');
-    const hasPlugin = content.includes('macle-uni-mp.cjs') || content.includes('@macle/uni-mp');
+    const hasPlugin =
+      content.includes('macle-uni-mp.cjs') ||
+      content.includes('@macle/uni-mp') ||
+      content.includes('@macle-community/uni-mp');
     if (hasPlugin && fs.existsSync(cachedPlugin)) {
       if (fs.existsSync(corePath)) {
         const coreStat = fs.statSync(corePath);

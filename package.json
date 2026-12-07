@@ -1,16 +1,20 @@
 {
-  "name": "@macle/uni-mp",
+  "name": "@macle-community/uni-mp",
   "version": "1.0.1-beta.0",
   "description": "Direct Uni-App to Macle Mini Program compiler plugin & CLI",
   "files": [
+    "bin/",
     "dist/",
     "lib/"
   ],
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
+  "publishConfig": {
+    "access": "public"
+  },
   "bin": {
-    "uni-macle": "./bin/uni-macle.js",
-    "uni-macle-h5": "./bin/uni-macle-h5.js"
+    "uni-macle": "bin/uni-macle.js",
+    "uni-macle-h5": "bin/uni-macle-h5.js"
   },
   "scripts": {
     "test": "node --test tests/*.test.cjs",

@@ -8,7 +8,7 @@ All-in-one VS Code extension for building, previewing, debugging, and validating
 
 ### 1. Project Scaffolding
 Open the **Telebirr miniapp dev kit** icon in the Activity Bar and click **New Project** (`macle.createProject`) to scaffold:
-- **Vue 3 + uni-app** (with automatic `@macle/uni-mp` Vite plugin integration)
+- **Vue 3 + uni-app** (with automatic `@macle-community/uni-mp` Vite plugin integration)
 - **React + Taro**
 - **Pure Macle** (`maml` / `mass` / `js` / `sjs`)
 
@@ -19,7 +19,7 @@ Run **Build & Run with Simulator** (`macle.compileAndPreview`) or click **Macle 
 - **Flexible Launch Targets**: Switch between `vscode` (embedded panel, default), `standalone` (desktop simulator window), or `browser` (`@macle-community/simulator-web` / web simulator) via `macle.simulator.openIn`.
 
 ### 3. Compilation & Watch Mode
-- **uni-app / Taro**: Automatically injects the bundled `@macle/uni-mp` plugin into `node_modules/.cache/` and updates your Vite config using a portable relative path, builds `dist/dev/mp-macle`, and compiles via `macle-compiler` into `~/.macle/target/compile/<projectName>/app`.
+- **uni-app / Taro**: Automatically injects the bundled `@macle-community/uni-mp` plugin into `node_modules/.cache/` and updates your Vite config using a portable relative path, builds `dist/dev/mp-macle`, and compiles via `macle-compiler` into `~/.macle/target/compile/<projectName>/app`.
 - **Pure Macle**: Compiles directly with `macle-compiler` to `~/.macle/target/compile/<projectName>/app` (or release output) and watches source files for changes (`Macle: Start Watching Changes`).
 
 ### 4. Run & Debug Profiles
