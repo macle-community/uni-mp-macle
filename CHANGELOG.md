@@ -19,7 +19,10 @@
   - `src/transformers/style.ts` & `src/index.ts`:
     - Added `rem` → `rpx` conversion in `transformWxssToMass` (enabled by default at `32rpx` per `1rem`, configurable via `rem2rpx?: boolean | number`).
     - Added `injectAppMassFixes` to prepend `page { height: 100%; }` to `app.mass` during `generateBundle`.
-  - Added unit tests in `tests/transformers.test.cjs` covering `wx.login`, `wx.getUserProfile`, `wx.getSystemInfoSync`, `wx.request`, fallback polyfills, `rem2rpx`, and `app.mass` injection.
+  - `src/h5/` & `bin/uni-macle-h5.js`:
+    - Added **Uni-App H5 → Macle H5** converter mode (`uniMaclePlugin.h5` / `npx uni-macle-h5` / `npx uni-macle-h5 build`, auto-activated when `UNI_CUSTOM_PLATFORM=h5-macle` or `UNI_PLATFORM=h5`).
+    - Sets `base: './'`, emits `project.config.json`, `app-config.json`, and `.macle.config.json`, copies `js-sdk.min.js` when available, and injects `src/lib/macle-h5-bridge.js` into `index.html` to bridge `uni.*` native calls (`login` → `ma.getAuthCode`, `getUserProfile` → `ma.getOpenUserInfo`, `scanCode`, `chooseImage`, `exitMiniProgram`, etc.) onto Macle's H5 JSSDK.
+  - Added unit tests in `tests/transformers.test.cjs` and `tests/h5.test.cjs`.
 
 ### VS Code Extension (`vscode-macle-uni-mp`)
 - **Partial API Field Warnings (`vscode-macle-uni-mp/src/diagnostics.ts`):**

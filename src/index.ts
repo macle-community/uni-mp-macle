@@ -7,11 +7,13 @@ import { injectAppMassFixes, transformWxssToMass } from './transformers/style';
 import { transformJsToMacle } from './transformers/script';
 import { MacleReporter } from './reporter';
 import { apis, components, globalconfig, pageconfig } from './rules';
+import { uniMacleH5Plugin, type MacleH5PluginOptions } from './h5';
 import type { RuleSet } from './types';
 
 interface MaclePluginOptions {
   es5?: boolean;
   forceMacleOutDir?: boolean;
+  h5?: MacleH5PluginOptions;
   isAutoOpenReport?: boolean;
   lan?: string;
   rem2rpx?: boolean | number;
@@ -108,6 +110,14 @@ function renameBundleAsset(
 }
 
 function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
+  if (
+    process.env.UNI_CUSTOM_PLATFORM === 'h5-macle' ||
+    process.env.UNI_PLATFORM === 'h5' ||
+    userOptions.h5?.forceH5Macle
+  ) {
+    return uniMacleH5Plugin(userOptions.h5);
+  }
+
   let entryDir = process.cwd();
   let resolvedOutDir = resolveMacleOutDir(userOptions.forceMacleOutDir);
 
@@ -194,5 +204,7 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
 
   return plugin;
 }
+
+uniMaclePlugin.h5 = uniMacleH5Plugin;
 
 export = uniMaclePlugin;
