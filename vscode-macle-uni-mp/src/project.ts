@@ -407,9 +407,17 @@ function addPluginToConfig(
 
   if (imported) {
     pluginName = imported[1];
-    next = next.replace(imported[0], imported[0].replace(/@macle(?:-community)?\/uni-mp/, pluginImport));
+    if (pluginImport.startsWith('@macle')) {
+      next = next.replace(imported[0], imported[0].replace(/@macle(?:-community)?\/uni-mp/, pluginImport));
+    }
   } else if (bundledImport) {
     pluginName = bundledImport[1];
+    if (pluginImport.startsWith('@macle')) {
+      next = next.replace(
+        bundledImport[0],
+        bundledImport[0].replace(/[^'"]*macle-uni-mp\.cjs/, pluginImport)
+      );
+    }
   } else {
     const importStatement = commonJs
       ? `const ${pluginName} = require(${JSON.stringify(pluginImport)});`
@@ -433,9 +441,17 @@ function addPluginToConfig(
   return undefined;
 }
 
+function hasInstalledUniMpPackage(root: string): boolean {
+  return (
+    fs.existsSync(path.join(root, 'node_modules', '@macle-community', 'uni-mp', 'package.json')) ||
+    fs.existsSync(path.join(root, 'node_modules', '@macle', 'uni-mp', 'package.json'))
+  );
+}
+
 export function configureProject(root: string, silent = false): string | undefined {
+  const hasNpmPkg = hasInstalledUniMpPackage(root);
   const corePath = path.join(__dirname, 'macle-uni-mp.cjs');
-  if (!fs.existsSync(corePath)) {
+  if (!hasNpmPkg && !fs.existsSync(corePath)) {
     if (!silent) {
       void vscode.window.showErrorMessage(
         'The bundled Macle compiler is missing. Rebuild the VS Code extension package.'
@@ -444,10 +460,13 @@ export function configureProject(root: string, silent = false): string | undefin
     return undefined;
   }
   try {
-    const projectCorePath = path.join(root, 'node_modules', '.cache', 'macle-uni-mp.cjs');
-    fs.mkdirSync(path.dirname(projectCorePath), { recursive: true });
-    fs.copyFileSync(corePath, projectCorePath);
-    const pluginImport = './node_modules/.cache/macle-uni-mp.cjs';
+    let pluginImport = '@macle-community/uni-mp';
+    if (!hasNpmPkg) {
+      const projectCorePath = path.join(root, 'node_modules', '.cache', 'macle-uni-mp.cjs');
+      fs.mkdirSync(path.dirname(projectCorePath), { recursive: true });
+      fs.copyFileSync(corePath, projectCorePath);
+      pluginImport = './node_modules/.cache/macle-uni-mp.cjs';
+    }
     const configPath = pluginConfigPath(root);
 
     if (!configPath) {
@@ -488,10 +507,12 @@ export function ensureUniMaclePluginInjected(root: string): boolean {
     const content = fs.readFileSync(configPath, 'utf8');
     const corePath = path.join(__dirname, 'macle-uni-mp.cjs');
     const cachedPlugin = path.join(root, 'node_modules', '.cache', 'macle-uni-mp.cjs');
-    const hasPlugin =
-      content.includes('macle-uni-mp.cjs') ||
-      content.includes('@macle/uni-mp') ||
-      content.includes('@macle-community/uni-mp');
+    const hasNpmPlugin =
+      content.includes('@macle-community/uni-mp') || content.includes('@macle/uni-mp');
+    if (hasNpmPlugin && hasInstalledUniMpPackage(root)) {
+      return true;
+    }
+    const hasPlugin = content.includes('macle-uni-mp.cjs') || hasNpmPlugin;
     if (hasPlugin && fs.existsSync(cachedPlugin)) {
       if (fs.existsSync(corePath)) {
         const coreStat = fs.statSync(corePath);

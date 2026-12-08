@@ -1,7 +1,12 @@
 import fs = require('fs');
 import path = require('path');
-import type { Plugin } from 'vite';
 import { MACLE_H5_BRIDGE_SCRIPT } from './bridge';
+
+export interface MacleH5VitePlugin {
+  name: string;
+  enforce?: 'pre' | 'post';
+  [key: string]: any;
+}
 
 export interface MacleH5PluginOptions {
   appid?: string;
@@ -64,7 +69,7 @@ function injectHeadScripts(html: string, scriptPaths: string[]): string {
   return `${tags}\n${html}`;
 }
 
-export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): Plugin {
+export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH5VitePlugin {
   let entryDir = process.cwd();
   let resolvedOutDir = resolveH5OutDir(userOptions.forceH5Macle);
 
@@ -86,12 +91,12 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): Plugin
       };
     },
 
-    configResolved(config) {
+    configResolved(config: any) {
       entryDir = process.env.UNI_INPUT_DIR || config.root || process.cwd();
       resolvedOutDir = resolvedOutDir || config.build.outDir;
     },
 
-    generateBundle(_outputOptions, bundle) {
+    generateBundle(_outputOptions: any, bundle: Record<string, any>) {
       const manifest =
         readJsonSafe(path.join(entryDir, 'src/manifest.json')) ??
         readJsonSafe(path.join(entryDir, 'manifest.json')) ??

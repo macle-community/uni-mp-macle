@@ -399,6 +399,11 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
 
           return {
             visitor: {
+              Scopable(astPath: NodePath<BabelTypes.Scopable>) {
+                if (astPath.scope.hasOwnBinding(MA_GLOBAL)) {
+                  astPath.scope.rename(MA_GLOBAL, astPath.scope.generateUid('macleMa'));
+                }
+              },
               ForInStatement: rewriteForInWx,
               MemberExpression: rewriteMemberExpression,
               VariableDeclarator(astPath: NodePath<BabelTypes.VariableDeclarator>) {

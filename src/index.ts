@@ -1,7 +1,6 @@
 import fs = require('fs');
 import path = require('path');
 import fsExtra = require('@macle/fs-extra');
-import type { Plugin } from 'vite';
 import { transformWxmlToMaml } from './transformers/template';
 import { injectAppMassFixes, transformWxssToMass } from './transformers/style';
 import { transformJsToMacle } from './transformers/script';
@@ -9,6 +8,12 @@ import { MacleReporter } from './reporter';
 import { apis, components, globalconfig, pageconfig } from './rules';
 import { uniMacleH5Plugin, type MacleH5PluginOptions } from './h5';
 import type { RuleSet } from './types';
+
+export interface MacleVitePlugin {
+  name: string;
+  enforce?: 'pre' | 'post';
+  [key: string]: any;
+}
 
 interface MaclePluginOptions {
   es5?: boolean;
@@ -109,7 +114,7 @@ function renameBundleAsset(
   delete bundle[oldName];
 }
 
-function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
+function uniMaclePlugin(userOptions: MaclePluginOptions = {}): MacleVitePlugin {
   if (
     process.env.UNI_CUSTOM_PLATFORM === 'h5-macle' ||
     process.env.UNI_PLATFORM === 'h5' ||
@@ -127,7 +132,7 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
     viewTemplateDir: userOptions.viewTemplateDir,
   });
 
-  const plugin: Plugin = {
+  const plugin: MacleVitePlugin = {
     name: 'vite:uni-mp-macle',
     enforce: 'post',
 
@@ -147,7 +152,7 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
       };
     },
 
-    configResolved(config) {
+    configResolved(config: any) {
       entryDir = process.env.UNI_INPUT_DIR || config.root || process.cwd();
       resolvedOutDir = resolvedOutDir || config.build.outDir;
     },
@@ -156,7 +161,7 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): Plugin {
       reporter.reset();
     },
 
-    generateBundle(_outputOptions, bundle) {
+    generateBundle(_outputOptions: any, bundle: Record<string, any>) {
       for (const [fileName, assetOrChunk] of Object.entries(bundle)) {
         if (fileName.endsWith('.wxml') && 'source' in assetOrChunk) {
           const rawWxml = String(assetOrChunk.source);

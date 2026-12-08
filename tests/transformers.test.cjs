@@ -370,3 +370,28 @@ test('transformWxssToMass converts rem to rpx and uniMaclePlugin injects page he
   assert.match(bundle['app.mass'].source, /\.app \{ padding: 32rpx; \}/);
   assert.equal(bundle['pages/index/index.mass'].source, '.p { margin: 32rpx; }');
 });
+
+test('transformJsToMacle renames local ma bindings so they do not shadow global ma', () => {
+  const input = `
+    (function() {
+      const ma = [1, 2, 3];
+      const out = ma.slice();
+      wx.createApp({ hooks: ma });
+      return out;
+    })();
+  `;
+  const { code } = transformJsToMacle(input, 'common/vendor.js');
+  assert.doesNotMatch(code, /\bconst\s+ma\s*=/);
+  assert.match(code, /ma\.createApp/);
+
+  let captured = null;
+  const sandbox = {
+    ma: {
+      createApp(arg) {
+        captured = arg;
+      },
+    },
+  };
+  vm.runInNewContext(code, sandbox);
+  assert.deepEqual(Array.from(captured.hooks), [1, 2, 3]);
+});
