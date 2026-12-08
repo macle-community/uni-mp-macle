@@ -50,6 +50,23 @@ function findAssignedTargetName(node: BabelTypes.Node): string | undefined {
   return targetName;
 }
 const MACLE_PAGE_PATCH_FN = `(function(opts) {
+  if (typeof ma !== "undefined" && typeof ma.createSelectorQuery === "function" && !ma.__macleSqPatched) {
+    ma.__macleSqPatched = true;
+    var __origCreateSQ = ma.createSelectorQuery;
+    ma.createSelectorQuery = function() {
+      var q = __origCreateSQ.apply(this, arguments);
+      if (q && typeof q.in === "function") {
+        var __origIn = q.in;
+        q.in = function(comp) {
+          if (comp && (comp.__maExparserNodeId__ || comp.__wxExparserNodeId__)) {
+            return __origIn.call(this, comp);
+          }
+          return this;
+        };
+      }
+      return q;
+    };
+  }
   if (opts && (!opts.data || typeof opts.data !== "object")) {
     opts.data = {};
   }

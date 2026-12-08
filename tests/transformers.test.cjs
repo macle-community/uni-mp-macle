@@ -165,6 +165,32 @@ test('transformWxmlToMaml and Component wrapper route dynamic events through sta
   assert.deepEqual(calledWith, { currentTarget: { dataset: { macleEvTap: 'e6_1_0' } } });
 });
 
+test('Component wrapper patches ma.createSelectorQuery().in(comp) when __maExparserNodeId__ is absent', () => {
+  let inCalledWith = null;
+  const fakeMa = {
+    createSelectorQuery() {
+      return {
+        in(comp) {
+          inCalledWith = comp;
+          return this;
+        },
+        select() { return this; },
+      };
+    },
+  };
+  const result = transformJsToMacle('Component({ methods: {} });');
+  const fn = new Function('Component', 'ma', result.code);
+  fn((opts) => opts, fakeMa);
+
+  const q = fakeMa.createSelectorQuery();
+  q.in({ __cid__: '1' });
+  assert.equal(inCalledWith, null);
+
+  const validComp = { __maExparserNodeId__: 'node_1' };
+  q.in(validComp);
+  assert.equal(inCalledWith, validComp);
+});
+
 test('transformJsToMacle wraps wx.login to ma.getAuthCode with default scopes and both code and authCode', async () => {
   const input = `
     function runCallback() {
