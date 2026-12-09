@@ -22,7 +22,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "verify": "npm run lint && npm run format:check && npm run typecheck && npm test && npm run build",
+    "verify": "npm run lint && npm run format:check && npm run typecheck && npm run build && npm test",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.scripts.json --noEmit && tsc -p hbuilderx-plugin/tsconfig.json --noEmit && tsc -p vscode-macle-uni-mp/tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json && npm run build:scripts && npm run build:hbuilderx && npm run build:vscode",
     "build:hbuilderx": "npm --prefix hbuilderx-plugin run build",
