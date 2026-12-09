@@ -1,29 +1,18 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { createVscodeLogger, createVscodeNotifier } from './adapters/vscode-ports';
-import {
-  findMacleRootUpwards,
-  isMacleAppRoot,
-  outputSignature,
-  waitForOutputChange,
-} from './build/output-watcher-utils';
+import { BuildCoordinator } from './build/build-coordinator';
+import { findMacleRootUpwards, isMacleAppRoot } from './build/output-watcher-utils';
+import { createFrameworkBuildStrategies, compilePureMacle, type StrategyDependencies } from './build/strategies';
 import {
   disposeWatchers,
-  runMacleCompilerOnce,
   startCompiledOutputWatcher,
   startPureMacleWatcher,
   type WatcherHost,
 } from './build/watchers';
-import {
-  syncCompiledAppToComposeDebug,
-} from './simulator/cdp-reloader';
-import { openMacleSimulator } from './simulator/desktop-launcher';
-import {
-  openWebSimulator,
-  type SimulatorHost,
-} from './simulator/linux-and-web';
+import { openWebSimulator, type SimulatorHost } from './simulator/linux-and-web';
 import {
   autoSyncAvailableSimulators,
   ensureToolkitInstalled,
@@ -34,30 +23,24 @@ import { codeActionProvider, updateDiagnostics } from './diagnostics';
 import { componentCompletionProvider } from './completions';
 import { createConditionalDecorations } from './decorations';
 import { openCompatibilityReport } from './report';
-import { autoConfigureMauiIfNeeded, configureMauiLibrary } from './maui-configurator';
+import { configureMauiLibrary } from './maui-configurator';
 import { MacleActivityProvider } from './activity';
-import { resolveUniCli } from './uni-cli';
 import {
-  configureProject,
   configureRunAndDebug,
   createMacleProject,
   detectProjectFramework,
   ensureUniMaclePluginInjected,
 } from './project';
-import {
-  getMacleTargetPaths,
-  resetToolkitConfigCache,
-  resolveMacleCompiler,
-} from './compiler-cli';
+import { getMacleTargetPaths, resetToolkitConfigCache, resolveMacleCompiler } from './compiler-cli';
 import { showWelcomePage } from './welcome';
 
 const outputChannel = vscode.window.createOutputChannel('Macle uni-app');
 const logger = createVscodeLogger(outputChannel);
 const notifier = createVscodeNotifier();
 
-let buildProcess: ChildProcess | undefined;
 let simulatorProcess: ChildProcess | undefined;
 let statusBarItem: vscode.StatusBarItem | undefined;
+let activeCoordinator: BuildCoordinator | undefined;
 
 const simulatorHost: SimulatorHost = {
   logger,
@@ -86,12 +69,28 @@ function updateStatusBarWatchState(watching: boolean, compiling = false): void {
   }
 }
 
-const watcherHost: WatcherHost = {
-  logger,
-  simulatorHost,
-  setStatusBarWatchState: updateStatusBarWatchState,
-  compilePureMacleWatch: (root, context) => compilePureMacle(root, false, context, true),
-};
+function createBuildOrchestration(context: vscode.ExtensionContext): {
+  coordinator: BuildCoordinator;
+  watcherHost: WatcherHost;
+} {
+  const strategyDeps: StrategyDependencies = {
+    context,
+    logger,
+    simulatorHost,
+    getWatcherHost: () => watcherHost,
+    setBuildProcess: (proc) => coordinator.setActiveProcess(proc),
+    clearBuildProcessIfMatch: (proc) => coordinator.clearIfActive(proc),
+    outputDirectory,
+  };
+  const coordinator = new BuildCoordinator(createFrameworkBuildStrategies(strategyDeps), notifier);
+  const watcherHost: WatcherHost = {
+    logger,
+    simulatorHost,
+    setStatusBarWatchState: updateStatusBarWatchState,
+    compilePureMacleWatch: (root) => compilePureMacle(root, false, strategyDeps, true),
+  };
+  return { coordinator, watcherHost };
+}
 
 function findMacleRootInWorkspace(): string | undefined {
   for (const folder of vscode.workspace.workspaceFolders ?? []) {
@@ -126,370 +125,6 @@ function findMacleProjectRoot(startFilePath?: string): string | undefined {
 
 function projectRoot(): string | undefined {
   return findMacleProjectRoot() ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-}
-
-async function selectUniAppProject(): Promise<{ root: string; cli: NonNullable<ReturnType<typeof resolveUniCli>> } | undefined> {
-  const selected = await vscode.window.showOpenDialog({
-    canSelectFiles: false,
-    canSelectFolders: true,
-    canSelectMany: false,
-    openLabel: 'Select uni-app project',
-    title: 'Select a uni-app application folder',
-  });
-  const root = selected?.[0]?.fsPath;
-  if (!root) return undefined;
-  const cli = resolveUniCli(root);
-  if (!cli) {
-    void vscode.window.showErrorMessage(
-      `No uni CLI was found in "${root}". Install the app dependencies (npm install) and ensure @dcloudio/vite-plugin-uni is listed in the uni-app project's dependencies.`
-    );
-    return undefined;
-  }
-  return { root, cli };
-}
-
-async function compilePureMacle(
-  root: string,
-  preview: boolean,
-  context: vscode.ExtensionContext,
-  isWatchRebuild = false
-): Promise<void> {
-  const compiler = resolveMacleCompiler(context);
-  if (!compiler) {
-    void vscode.window.showErrorMessage(
-      'Could not find macle-compiler. Ensure macle-compiler is installed or configure macle.compiler.path in settings.'
-    );
-    return;
-  }
-
-  autoConfigureMauiIfNeeded(root, context, logger);
-
-  const { compileRoot, compileApp } = getMacleTargetPaths(root);
-  fs.mkdirSync(compileApp, { recursive: true });
-
-  const args = [...compiler.argsPrefix, '-s', root, '-t', compileApp, '-d'];
-  if (!isWatchRebuild) {
-    outputChannel.show(true);
-  }
-  outputChannel.appendLine(`Starting Macle Compiler (Debug) in ${root}`);
-  outputChannel.appendLine(`Command: ${compiler.command} ${args.join(' ')}`);
-  outputChannel.appendLine(`Target: ${compileApp}`);
-
-  const child = spawn(compiler.command, args, {
-    cwd: root,
-    shell: process.platform === 'win32',
-  });
-  buildProcess = child;
-
-  child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-  child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-  child.on('error', (error) => {
-    if (buildProcess === child) buildProcess = undefined;
-    outputChannel.appendLine(`Could not start macle-compiler: ${error.message}`);
-    if (!isWatchRebuild) {
-      void vscode.window.showErrorMessage(`Could not start macle-compiler: ${error.message}`);
-    }
-  });
-
-  return new Promise<void>((resolve) => {
-    child.on('exit', async (code) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`macle-compiler exited with code ${code ?? 0}`);
-      if (code === 0) {
-        if (isWatchRebuild) {
-          outputChannel.appendLine(`Pure Macle auto-recompiled successfully to ${compileApp}`);
-        } else if (preview) {
-          outputChannel.appendLine(`Pure Macle compilation succeeded. Launching simulator for ${compileRoot}...`);
-          void vscode.window.showInformationMessage(`Pure Macle compiled successfully. Opening in simulator...`);
-          await openMacleSimulator(compileRoot, context, simulatorHost);
-          startPureMacleWatcher(root, context, watcherHost);
-        } else {
-          const choice = await vscode.window.showInformationMessage(
-            `Pure Macle compiled successfully to ${compileApp}`,
-            'Open in Simulator'
-          );
-          if (choice === 'Open in Simulator') {
-            await openMacleSimulator(compileRoot, context, simulatorHost);
-            startPureMacleWatcher(root, context, watcherHost);
-          }
-        }
-      } else {
-        outputChannel.appendLine(`Pure Macle compilation failed (exit code ${code}). Check Macle output channel.`);
-        if (!isWatchRebuild) {
-          void vscode.window.showErrorMessage(
-            `Pure Macle compilation failed (exit code ${code}). Check Macle output channel.`
-          );
-        }
-      }
-      resolve();
-    });
-  });
-}
-
-async function compileReleaseBuild(context: vscode.ExtensionContext): Promise<void> {
-  const preferredRoot = projectRoot();
-  if (!preferredRoot) {
-    void vscode.window.showErrorMessage('Open a project folder before compiling for Macle.');
-    return;
-  }
-  if (buildProcess && buildProcess.exitCode === null) {
-    void vscode.window.showInformationMessage('A Macle build is already running.');
-    return;
-  }
-
-  const framework = detectProjectFramework(preferredRoot);
-  if (framework === 'pure-macle') {
-    const compiler = resolveMacleCompiler(context);
-    if (!compiler) {
-      void vscode.window.showErrorMessage(
-        'Could not find macle-compiler. Ensure macle-compiler is installed or configure macle.compiler.path in settings.'
-      );
-      return;
-    }
-    const { releaseApp } = getMacleTargetPaths(preferredRoot);
-    fs.mkdirSync(releaseApp, { recursive: true });
-
-    const args = [...compiler.argsPrefix, '-s', preferredRoot, '-t', releaseApp];
-    outputChannel.show(true);
-    outputChannel.appendLine(`Starting Macle Compiler (Release) in ${preferredRoot}`);
-    outputChannel.appendLine(`Command: ${compiler.command} ${args.join(' ')}`);
-    outputChannel.appendLine(`Target: ${releaseApp}`);
-
-    const child = spawn(compiler.command, args, {
-      cwd: preferredRoot,
-      shell: process.platform === 'win32',
-    });
-    buildProcess = child;
-    child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.on('error', (error) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`Could not start macle-compiler: ${error.message}`);
-      void vscode.window.showErrorMessage(`Could not start macle-compiler: ${error.message}`);
-    });
-    child.on('exit', (code) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`macle-compiler exited with code ${code ?? 0}`);
-      if (code === 0) {
-        void vscode.window.showInformationMessage(`Pure Macle release build succeeded: ${releaseApp}`);
-      } else {
-        void vscode.window.showErrorMessage(
-          `Pure Macle release build failed (exit code ${code}). Check Macle output channel.`
-        );
-      }
-    });
-  } else {
-    const cli = resolveUniCli(preferredRoot);
-    if (!cli) {
-      void vscode.window.showErrorMessage(`No uni CLI found in "${preferredRoot}".`);
-      return;
-    }
-    const outputDir = path.resolve(preferredRoot, 'dist/build/mp-macle');
-    const env = {
-      ...process.env,
-      UNI_PLATFORM: 'mp-weixin',
-      UNI_CUSTOM_PLATFORM: 'mp-macle',
-      UNI_OUTPUT_DIR: outputDir,
-      NODE_ENV: 'production',
-    };
-    outputChannel.show(true);
-    outputChannel.appendLine(`Starting release build in ${preferredRoot}`);
-    const child = spawn(cli.command, [...cli.argsPrefix, 'build', '-p', 'mp-weixin'], {
-      cwd: preferredRoot,
-      env,
-      shell: cli.shell,
-    });
-    buildProcess = child;
-    child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.on('exit', (code) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`uni CLI exited with code ${code ?? 0}`);
-      if (code === 0) {
-        void vscode.window.showInformationMessage(`Build succeeded: ${outputDir}`);
-      } else {
-        void vscode.window.showErrorMessage(`Build failed (exit code ${code}).`);
-      }
-    });
-  }
-}
-
-function startTaroDevBuild(
-  preferredRoot: string,
-  preview: boolean,
-  context: vscode.ExtensionContext
-): void {
-  const taroOut = outputDirectory(preferredRoot);
-  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  outputChannel.show(true);
-  outputChannel.appendLine(`Starting Taro Macle build in ${preferredRoot}`);
-  outputChannel.appendLine(`Output: ${taroOut}`);
-
-  if (preview) {
-    startCompiledOutputWatcher(preferredRoot, taroOut, context, watcherHost, true);
-  }
-
-  const child = spawn(npmCmd, ['run', 'dev:macle'], {
-    cwd: preferredRoot,
-    env: { ...process.env, NODE_ENV: 'development' },
-    shell: process.platform === 'win32',
-  });
-  buildProcess = child;
-  child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-  child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-  child.on('error', (error) => {
-    if (buildProcess === child) buildProcess = undefined;
-    outputChannel.appendLine(`Could not start Taro build: ${error.message}`);
-    void vscode.window.showErrorMessage(`Could not start Taro build: ${error.message}`);
-  });
-  child.on('exit', (code) => {
-    outputChannel.appendLine(`Taro CLI exited with code ${code ?? 0}`);
-    if (buildProcess === child) buildProcess = undefined;
-  });
-}
-
-async function resolveUniAppProjectForBuild(
-  preferredRoot: string,
-  context: vscode.ExtensionContext
-): Promise<{ root: string; cli: NonNullable<ReturnType<typeof resolveUniCli>> } | undefined> {
-  const workspaceRoots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? [];
-  const savedRoot = context.workspaceState.get<string>('macle.uniAppProjectRoot');
-  const candidateRoots = [
-    preferredRoot,
-    ...(savedRoot ? [savedRoot] : []),
-    ...workspaceRoots.filter((root) => path.resolve(root) !== path.resolve(preferredRoot)),
-  ];
-  const uniqueRoots = [...new Set(candidateRoots.map((root) => path.resolve(root)))];
-  const projectCandidates = uniqueRoots.flatMap((root) => {
-    const cli = resolveUniCli(root);
-    return cli ? [{ root, cli }] : [];
-  });
-  let project = projectCandidates.find(
-    (candidate) => path.resolve(candidate.root) === path.resolve(preferredRoot)
-  );
-  if (!project && projectCandidates.length === 1) project = projectCandidates[0];
-  if (!project && projectCandidates.length > 1) {
-    const selected = await vscode.window.showQuickPick(
-      projectCandidates.map((candidate) => ({
-        label: path.basename(candidate.root),
-        description: candidate.root,
-        candidate,
-      })),
-      { placeHolder: 'Choose the uni-app project to build for Macle' }
-    );
-    project = selected?.candidate;
-  }
-  if (project) return project;
-
-  const expectedCommand = path.join(
-    preferredRoot,
-    'node_modules',
-    '.bin',
-    process.platform === 'win32' ? 'uni.cmd' : 'uni'
-  );
-  const choice = await vscode.window.showErrorMessage(
-    `No uni-app CLI was found for "${preferredRoot}". Open the uni-app application folder (not the plugin repository) and install its dependencies. Expected a local CLI at "${expectedCommand}" or @dcloudio/vite-plugin-uni in the app's dependency tree.`,
-    'Select uni-app Folder'
-  );
-  if (choice !== 'Select uni-app Folder') return undefined;
-  return selectUniAppProject();
-}
-
-async function startBuild(
-  preview: boolean,
-  context: vscode.ExtensionContext
-): Promise<void> {
-  const preferredRoot = projectRoot();
-  if (!preferredRoot) {
-    void vscode.window.showErrorMessage('Open a project folder before compiling for Macle.');
-    return;
-  }
-  if (buildProcess && buildProcess.exitCode === null) {
-    void vscode.window.showInformationMessage('A Macle development build is already running.');
-    return;
-  }
-
-  const framework = detectProjectFramework(preferredRoot);
-  if (framework === 'pure-macle') {
-    await compilePureMacle(preferredRoot, preview, context);
-    return;
-  }
-
-  if (framework === 'taro-react') {
-    startTaroDevBuild(preferredRoot, preview, context);
-    return;
-  }
-
-  const project = await resolveUniAppProjectForBuild(preferredRoot, context);
-  if (!project) return;
-  const { root, cli } = project;
-  await context.workspaceState.update('macle.uniAppProjectRoot', root);
-  const configPath = configureProject(root);
-  if (!configPath) return;
-  autoConfigureMauiIfNeeded(root, context, logger);
-
-  const mode = 'dev';
-  const outputDir = path.resolve(root, `dist/${mode}/mp-macle`);
-  const before = await outputSignature(outputDir);
-  const env = {
-    ...process.env,
-    UNI_PLATFORM: 'mp-weixin',
-    UNI_CUSTOM_PLATFORM: 'mp-macle',
-    UNI_OUTPUT_DIR: outputDir,
-    UNI_MACLE_SOURCE_MAPS: 'true',
-    NODE_ENV: 'development',
-  };
-  const args = ['-p', 'mp-weixin'];
-  outputChannel.show(true);
-  outputChannel.appendLine(`Starting Macle build in ${root}`);
-  outputChannel.appendLine(`Output: ${outputDir}`);
-  const child = spawn(cli.command, [...cli.argsPrefix, ...args], {
-    cwd: root,
-    env,
-    shell: cli.shell,
-  });
-  buildProcess = child;
-  let spawnFailed = false;
-  child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-  child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-  child.on('error', (error) => {
-    spawnFailed = true;
-    if (buildProcess === child) buildProcess = undefined;
-    outputChannel.appendLine(`Could not start uni CLI: ${error.message}`);
-    void vscode.window.showErrorMessage(`Could not start the uni CLI: ${error.message}`);
-  });
-  child.on('exit', (code) => {
-    outputChannel.appendLine(`uni CLI exited with code ${code ?? 0}`);
-    if (buildProcess === child) buildProcess = undefined;
-    if (code !== null && code !== 0) {
-      void vscode.window.showErrorMessage(`Macle development build failed (exit code ${code}).`);
-    }
-  });
-
-  void vscode.window.showInformationMessage('Macle development build started.');
-  if (!preview) return;
-
-  const changed = await waitForOutputChange(outputDir, before, child, () => spawnFailed);
-  if (!changed) {
-    void vscode.window.showErrorMessage(
-      'The Macle output did not change before the build timed out or failed. Check the Macle uni-app output channel.'
-    );
-    return;
-  }
-
-  autoConfigureMauiIfNeeded(root, context, logger);
-
-  const { compileRoot, compileApp, debugApp } = getMacleTargetPaths(root);
-  const compiled = await runMacleCompilerOnce(outputDir, compileApp, context, logger);
-  if (!compiled) {
-    void vscode.window.showErrorMessage(
-      'Macle compiler failed to bundle the compiled miniapp. Check the Macle uni-app output channel.'
-    );
-    return;
-  }
-  syncCompiledAppToComposeDebug(compileApp, debugApp, logger);
-  await openMacleSimulator(compileRoot, context, simulatorHost);
-  startCompiledOutputWatcher(root, outputDir, context, watcherHost, false);
 }
 
 function outputDirectory(root: string): string {
@@ -615,17 +250,38 @@ export function activate(context: vscode.ExtensionContext): void {
       })
     );
 
+    const { coordinator, watcherHost } = createBuildOrchestration(context);
+    activeCoordinator = coordinator;
+
+    const runDevBuild = async (preview: boolean): Promise<void> => {
+      const root = projectRoot();
+      if (!root) {
+        void vscode.window.showErrorMessage('Open a project folder before compiling for Macle.');
+        return;
+      }
+      await coordinator.startDevBuild(detectProjectFramework(root), { root, preview });
+    };
+
+    const runReleaseBuild = async (): Promise<void> => {
+      const root = projectRoot();
+      if (!root) {
+        void vscode.window.showErrorMessage('Open a project folder before compiling for Macle.');
+        return;
+      }
+      await coordinator.startReleaseBuild(detectProjectFramework(root), root);
+    };
+
     const compileAndPreview = vscode.commands.registerCommand('macle.compileAndPreview', () =>
-      startBuild(true, context)
+      runDevBuild(true)
     );
     const buildAndRun = vscode.commands.registerCommand('macle.buildAndRun', () =>
-      startBuild(true, context)
+      runDevBuild(true)
     );
     const compileDev = vscode.commands.registerCommand('macle.compileDev', () =>
-      startBuild(false, context)
+      runDevBuild(false)
     );
     const compileRelease = vscode.commands.registerCommand('macle.compileRelease', () =>
-      compileReleaseBuild(context)
+      runReleaseBuild()
     );
     const openReport = vscode.commands.registerCommand('macle.openCompatibilityReport', async () => {
       const root = projectRoot();
@@ -746,7 +402,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
 export function deactivate(): void {
   disposeWatchers();
-  if (buildProcess && buildProcess.exitCode === null) buildProcess.kill();
+  activeCoordinator?.stopActive();
   if (simulatorProcess && simulatorProcess.exitCode === null) simulatorProcess.kill();
   outputChannel.dispose();
 }
