@@ -13,7 +13,7 @@ const componentNames = Array.from(
     ...MACLE_DOCUMENTED_COMPONENTS,
     ...MACLE_UI_LIBRARY_COMPONENTS,
     ...Object.keys(components),
-  ])
+  ]),
 ).sort();
 
 const scrollViewAttributes: Record<string, string> = {
@@ -103,10 +103,10 @@ function componentDocumentation(name: string): vscode.MarkdownString {
   const markdown = new vscode.MarkdownString();
   if (name.startsWith('maui-')) {
     markdown.appendText(
-      'MAUI UI library component. Copy the library dist files into the project and register the component in usingComponents.'
+      'MAUI UI library component. Copy the library dist files into the project and register the component in usingComponents.',
     );
     markdown.appendMarkdown(
-      `\n\n[Setup guide](${MACLE_UI_LIBRARY_INTRO_URL}) · [Component docs](${getMacleComponentDocUrl(name)})`
+      `\n\n[Setup guide](${MACLE_UI_LIBRARY_INTRO_URL}) · [Component docs](${getMacleComponentDocUrl(name)})`,
     );
     return markdown;
   }
@@ -123,7 +123,7 @@ function componentDocumentation(name: string): vscode.MarkdownString {
 
 function componentCompletionItems(
   position: vscode.Position,
-  prefix: string
+  prefix: string,
 ): vscode.CompletionItem[] {
   const start = position.character - prefix.length;
   const range = new vscode.Range(position.line, start, position.line, position.character);
@@ -148,7 +148,7 @@ function componentCompletionItems(
 function attributeCompletionItems(
   componentName: string,
   position: vscode.Position,
-  prefix: string
+  prefix: string,
 ): vscode.CompletionItem[] {
   const rule = components[componentName];
   const mauiComponentAttributes = mauiAttributes[componentName] ?? {};
@@ -186,7 +186,9 @@ function attributeCompletionItems(
           if (description) markdown.appendMarkdown('\n\n');
           markdown.appendText('This attribute is not supported in Macle.');
         }
-        markdown.appendMarkdown(`\n\n[Open Macle component docs](${getMacleComponentDocUrl(componentName)})`);
+        markdown.appendMarkdown(
+          `\n\n[Open Macle component docs](${getMacleComponentDocUrl(componentName)})`,
+        );
         item.documentation = markdown;
       }
       return item;

@@ -53,7 +53,10 @@ const UNI_RUNTIME_APIS = new Set([
 
 function getRuleDoc(rule?: Rule, preferTarget = true): string {
   if (!rule?.url) return '';
-  return (preferTarget ? rule.url.target || rule.url.original : rule.url.original || rule.url.target) || '';
+  return (
+    (preferTarget ? rule.url.target || rule.url.original : rule.url.original || rule.url.target) ||
+    ''
+  );
 }
 
 class MacleReporter {
@@ -124,7 +127,7 @@ class MacleReporter {
           }
         },
       },
-      { decodeEntities: false, xmlMode: true }
+      { decodeEntities: false, xmlMode: true },
     );
 
     parser.write(rawCode);
@@ -249,7 +252,11 @@ class MacleReporter {
 
   recordStyle(fileName: string): void {
     this.fileNum++;
-    this.transforms[fileName] = { type: 'wxssModular', status: 1, components: [] } satisfies StyleTransform;
+    this.transforms[fileName] = {
+      type: 'wxssModular',
+      status: 1,
+      components: [],
+    } satisfies StyleTransform;
   }
 
   async writeReport(entryDir: string, outDir: string): Promise<void> {
@@ -288,7 +295,7 @@ class MacleReporter {
     fs.writeFileSync(dataJsPath, dataJsContent, 'utf8');
 
     console.log(
-      `[Macle Report] Modules: ${concept.modelAll} | Supported: ${concept.completely} | Partial: ${concept.partial} | Unsupported: ${concept.notsupport}`
+      `[Macle Report] Modules: ${concept.modelAll} | Supported: ${concept.completely} | Partial: ${concept.partial} | Unsupported: ${concept.notsupport}`,
     );
 
     const indexHtmlPath = path.join(reportRoot, 'index.html');

@@ -10,11 +10,12 @@ const { transformJsToMacle } = require('../lib/transformers/script');
 const uniMaclePlugin = require('../lib/index');
 
 test('transformWxmlToMaml rewrites wx directives, wxs tags, and extensions without touching interpolations', () => {
-  const input = '<!-- wx:if --><wxs src="./a.wxs" module="m"/><view wx:if="{{ok}}" wx-attr="1">{{wx:keep}}</view>';
+  const input =
+    '<!-- wx:if --><wxs src="./a.wxs" module="m"/><view wx:if="{{ok}}" wx-attr="1">{{wx:keep}}</view>';
   const out = transformWxmlToMaml(input);
   assert.equal(
     out,
-    '<!-- wx:if --><sjs src="./a.sjs" module="m"/><view ma:if="{{ok}}" ma-attr="1">{{wx:keep}}</view>'
+    '<!-- wx:if --><sjs src="./a.sjs" module="m"/><view ma:if="{{ok}}" ma-attr="1">{{wx:keep}}</view>',
   );
 });
 
@@ -136,10 +137,12 @@ test('MacleReporter ignores uni-app runtime helpers like createComponent and cre
 });
 
 test('transformWxmlToMaml and Component wrapper route dynamic events through static __macle_ev_* dispatchers', () => {
-  const maml = transformWxmlToMaml('<view bindtap="{{cell.p}}" catchtouchmove="{{g}}">{{cell.p}}</view>');
+  const maml = transformWxmlToMaml(
+    '<view bindtap="{{cell.p}}" catchtouchmove="{{g}}">{{cell.p}}</view>',
+  );
   assert.equal(
     maml,
-    '<view bindtap="__macle_ev_tap" data-macle-ev-tap="{{cell.p}}" catchtouchmove="__macle_ev_touchmove" data-macle-ev-touchmove="{{g}}">{{cell.p}}</view>'
+    '<view bindtap="__macle_ev_tap" data-macle-ev-tap="{{cell.p}}" catchtouchmove="__macle_ev_touchmove" data-macle-ev-touchmove="{{g}}">{{cell.p}}</view>',
   );
 
   let capturedOpts = null;
@@ -174,7 +177,9 @@ test('Component wrapper patches ma.createSelectorQuery().in(comp) when __maExpar
           inCalledWith = comp;
           return this;
         },
-        select() { return this; },
+        select() {
+          return this;
+        },
       };
     },
   };
@@ -363,14 +368,18 @@ test('transformWxssToMass converts rem to rpx and uniMaclePlugin injects page he
   const input = '.card { padding: 0.5rem 1rem; margin-top: -0.25rem; font-size: .75rem; }';
   assert.equal(
     transformWxssToMass(input),
-    '.card { padding: 16rpx 32rpx; margin-top: -8rpx; font-size: 24rpx; }'
+    '.card { padding: 16rpx 32rpx; margin-top: -8rpx; font-size: 24rpx; }',
   );
   assert.equal(transformWxssToMass(input, { rem2rpx: false }), input);
 
   const plugin = uniMaclePlugin({ isAutoOpenReport: false });
   const bundle = {
     'app.wxss': { type: 'asset', fileName: 'app.wxss', source: '.app { padding: 1rem; }' },
-    'pages/index/index.wxss': { type: 'asset', fileName: 'pages/index/index.wxss', source: '.p { margin: 1rem; }' },
+    'pages/index/index.wxss': {
+      type: 'asset',
+      fileName: 'pages/index/index.wxss',
+      source: '.p { margin: 1rem; }',
+    },
   };
   plugin.generateBundle.call({}, {}, bundle);
 

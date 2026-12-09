@@ -21,7 +21,7 @@ function rewriteDynamicEventBindings(tag: string): string {
       const eventName = rawEvent.toLowerCase();
       if (!MACLE_DYNAMIC_EVENTS.has(eventName)) return full;
       return `${prefix}${eventName}=${quote}__macle_ev_${eventName}${quote} data-macle-ev-${eventName}=${quote}{{${expr}}}${quote}`;
-    }
+    },
   );
 }
 
@@ -69,7 +69,7 @@ export function transformWxmlToMaml(code: unknown = ''): string {
           .replace(/\.wxml(?=["'])/g, '.maml')
           .replace(/<wxs\b/gi, '<sjs')
           .replace(/<\/wxs\s*>/gi, '</sjs>')
-          .replace(/\.wxs(?=["'])/g, '.sjs')
+          .replace(/\.wxs(?=["'])/g, '.sjs'),
       );
 
       result += tag;
@@ -80,7 +80,9 @@ export function transformWxmlToMaml(code: unknown = ''): string {
     const nextTag = code.indexOf('<', index);
     const nextComment = code.indexOf('<!--', index);
     const nextInterpolation = code.indexOf('{{', index);
-    const candidates = [nextTag, nextComment, nextInterpolation].filter((position) => position >= 0);
+    const candidates = [nextTag, nextComment, nextInterpolation].filter(
+      (position) => position >= 0,
+    );
     const next = candidates.length > 0 ? Math.min(...candidates) : code.length;
 
     if (next === index) {

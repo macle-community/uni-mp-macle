@@ -42,7 +42,10 @@ function containsDocumentationUrl(node: Node | null | undefined): boolean {
   }
   for (const value of Object.values(node)) {
     if (t.isNode(value) && containsDocumentationUrl(value)) return true;
-    if (Array.isArray(value) && value.some((child) => t.isNode(child) && containsDocumentationUrl(child))) {
+    if (
+      Array.isArray(value) &&
+      value.some((child) => t.isNode(child) && containsDocumentationUrl(child))
+    ) {
       return true;
     }
   }
@@ -66,20 +69,18 @@ function collectReferences(
   node: Node | null | undefined,
   references: string[] = [],
   parent?: Node,
-  property?: string
+  property?: string,
 ): string[] {
   if (!node) return references;
   if (t.isIdentifier(node)) {
-    if (
-      !(
-        (parent &&
-          t.isObjectProperty(parent) &&
-          property === 'key' &&
-          !parent.computed &&
-          !parent.shorthand) ||
-        (parent && t.isMemberExpression(parent) && property === 'property' && !parent.computed)
-      )
-    ) {
+    if (!(
+      (parent &&
+        t.isObjectProperty(parent) &&
+        property === 'key' &&
+        !parent.computed &&
+        !parent.shorthand) ||
+      (parent && t.isMemberExpression(parent) && property === 'property' && !parent.computed)
+    )) {
       references.push(node.name);
     }
     return references;
@@ -232,5 +233,5 @@ export const pageconfig = ${JSON.stringify(pageconfig, null, 2)} as Record<strin
 
 fs.writeFileSync(outputFile, outputContent, 'utf8');
 console.log(
-  `[Extract] Success! Extracted ${Object.keys(apis).length} APIs and ${Object.keys(components).length} components to src/rules.ts`
+  `[Extract] Success! Extracted ${Object.keys(apis).length} APIs and ${Object.keys(components).length} components to src/rules.ts`,
 );

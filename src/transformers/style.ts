@@ -16,7 +16,7 @@ function convertRemToRpx(code: string, rpxPerRem: number): string {
       if (!Number.isFinite(value)) return `${prefix}${numStr}rem`;
       const rpx = Number((value * rpxPerRem).toFixed(4));
       return `${prefix}${rpx}rpx`;
-    }
+    },
   );
 }
 
@@ -25,20 +25,26 @@ export function injectAppMassFixes(code: string): string {
   return `page {\n  height: 100%;\n}\n${code}`;
 }
 
-export function transformWxssToMass(code: unknown = '', options: StyleTransformOptions = {}): string {
+export function transformWxssToMass(
+  code: unknown = '',
+  options: StyleTransformOptions = {},
+): string {
   if (typeof code !== 'string') return '';
 
   let result = code
     .replace(/(@import\s+(?:url\(\s*)?["'])([^"']*?)\.wxss(?=["'])/gi, '$1$2.mass')
-    .replace(/(@import\s+)([^"'()[;\s]+\.wxss)(?=\s*;)/gi, (_match, prefix: string, importPath: string) =>
-      `${prefix}${importPath.replace(/\.wxss$/i, '.mass')}`
+    .replace(
+      /(@import\s+)([^"'()[;\s]+\.wxss)(?=\s*;)/gi,
+      (_match, prefix: string, importPath: string) =>
+        `${prefix}${importPath.replace(/\.wxss$/i, '.mass')}`,
     )
     .replace(/(url\(\s*["']?[^)"']*?)\.wxss(?=["']?\s*\))/gi, '$1.mass');
 
   if (options.rem2rpx !== false) {
-    const factor = typeof options.rem2rpx === 'number' && options.rem2rpx > 0
-      ? options.rem2rpx
-      : DEFAULT_RPX_PER_REM;
+    const factor =
+      typeof options.rem2rpx === 'number' && options.rem2rpx > 0
+        ? options.rem2rpx
+        : DEFAULT_RPX_PER_REM;
     result = convertRemToRpx(result, factor);
   }
 

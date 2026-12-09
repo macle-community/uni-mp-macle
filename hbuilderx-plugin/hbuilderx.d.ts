@@ -33,7 +33,7 @@ declare module 'hbuilderx' {
     commands: {
       registerCommand(
         command: string,
-        callback: (param?: unknown) => void | Promise<void>
+        callback: (param?: unknown) => void | Promise<void>,
       ): Disposable;
     };
     env: {

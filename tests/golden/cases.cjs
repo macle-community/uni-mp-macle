@@ -163,7 +163,7 @@ const TEMPLATE_EDGE_INPUTS = [
   ['unclosed comment', '<!-- wx:if'],
   ['mustache before directive text', '{{a}} wx:if'],
   ['already macle', '<view ma:if="{{ok}}"><sjs module="m" /></view>'],
-  ['single-quoted attribute', "<view data-tpl='wx:{{x}}' wx:for=\"{{list}}\">"],
+  ['single-quoted attribute', '<view data-tpl=\'wx:{{x}}\' wx:for="{{list}}">'],
   ['closing tag with directive', '</view wx:if>'],
   ['uppercase directive', '<view WX:IF="{{ok}}">'],
   ['wx- prefix in tag name', '<wx-view />'],
@@ -185,7 +185,7 @@ function templateCases() {
           `## ${label}`,
           `input:  ${json(input === undefined ? '<undefined>' : input)}`,
           `output: ${json(lib.template.transformWxmlToMaml(input))}`,
-        ].join('\n')
+        ].join('\n'),
       ).join('\n\n'),
   });
 
@@ -241,7 +241,7 @@ function styleCases() {
         [
           `## ${label}`,
           `output: ${json(lib.style.transformWxssToMass(fixture('style-rem.wxss'), options))}`,
-        ].join('\n')
+        ].join('\n'),
       ).join('\n\n'),
   });
 
@@ -254,14 +254,14 @@ function styleCases() {
             `## non-string input: ${label}`,
             `transformWxssToMass: ${json(lib.style.transformWxssToMass(input))}`,
             `transformWxmlToMaml: ${json(lib.template.transformWxmlToMaml(input))}`,
-          ].join('\n')
+          ].join('\n'),
         ),
         ...STYLE_EDGE_INPUTS.map((input) =>
           [
             '## idempotence: transforming output a second time',
             `once:  ${json(lib.style.transformWxssToMass(input))}`,
             `twice: ${json(lib.style.transformWxssToMass(lib.style.transformWxssToMass(input)))}`,
-          ].join('\n')
+          ].join('\n'),
         ),
       ].join('\n\n'),
   });
@@ -276,7 +276,7 @@ function styleCases() {
             `input:  ${json(input)}`,
             `output: ${json(lib.style.injectAppMassFixes(input))}`,
             `again:  ${json(lib.style.injectAppMassFixes(lib.style.injectAppMassFixes(input)))}`,
-          ].join('\n')
+          ].join('\n'),
         ),
       ].join('\n\n'),
   });
@@ -291,7 +291,7 @@ function scriptCases() {
     name: `${file}.out`,
     async compute(lib) {
       const { result, lines } = await captureConsole('warn', () =>
-        lib.script.transformJsToMacle(fixture(file), file)
+        lib.script.transformJsToMacle(fixture(file), file),
       );
       return [
         '===== code =====',
@@ -323,7 +323,7 @@ function scriptCases() {
         const { result, lines } = await captureConsole('warn', () =>
           label === 'default filename'
             ? lib.script.transformJsToMacle(input)
-            : lib.script.transformJsToMacle(input, `${label}.js`)
+            : lib.script.transformJsToMacle(input, `${label}.js`),
         );
         blocks.push(
           [
@@ -331,7 +331,7 @@ function scriptCases() {
             `code:      ${json(result.code)}`,
             `apis:      ${json(result.calledApis)}`,
             `warnings:  ${json(lines)}`,
-          ].join('\n')
+          ].join('\n'),
         );
       }
       return blocks.join('\n\n');
@@ -431,16 +431,28 @@ function configMatrixCase() {
       {},
     ],
     ['forceMacleOutDir without env', {}, { forceMacleOutDir: true }],
-    ['forceMacleOutDir with UNI_OUTPUT_DIR', { UNI_OUTPUT_DIR: '/abs/out/mp-weixin' }, { forceMacleOutDir: true }],
+    [
+      'forceMacleOutDir with UNI_OUTPUT_DIR',
+      { UNI_OUTPUT_DIR: '/abs/out/mp-weixin' },
+      { forceMacleOutDir: true },
+    ],
     ['sourceMaps option', { UNI_CUSTOM_PLATFORM: 'mp-macle' }, { sourceMaps: true }],
-    ['UNI_MACLE_SOURCE_MAPS=true', { UNI_CUSTOM_PLATFORM: 'mp-macle', UNI_MACLE_SOURCE_MAPS: 'true' }, {}],
+    [
+      'UNI_MACLE_SOURCE_MAPS=true',
+      { UNI_CUSTOM_PLATFORM: 'mp-macle', UNI_MACLE_SOURCE_MAPS: 'true' },
+      {},
+    ],
     [
       'UNI_MACLE_SOURCE_MAPS=false with sourceMaps option',
       { UNI_CUSTOM_PLATFORM: 'mp-macle', UNI_MACLE_SOURCE_MAPS: 'false' },
       { sourceMaps: true },
     ],
     ['UNI_PLATFORM=mp-weixin only', { UNI_PLATFORM: 'mp-weixin' }, {}],
-    ['UNI_PLATFORM=h5 falls through to the H5 plugin (documented behaviour)', { UNI_PLATFORM: 'h5' }, {}],
+    [
+      'UNI_PLATFORM=h5 falls through to the H5 plugin (documented behaviour)',
+      { UNI_PLATFORM: 'h5' },
+      {},
+    ],
     ['UNI_CUSTOM_PLATFORM=h5-macle selects the H5 plugin', { UNI_CUSTOM_PLATFORM: 'h5-macle' }, {}],
     [
       'UNI_CUSTOM_PLATFORM=mp-macle wins over UNI_PLATFORM=h5 (checked first)',
@@ -448,7 +460,11 @@ function configMatrixCase() {
       {},
     ],
     ['h5.forceH5Macle selects the H5 plugin', {}, { h5: { forceH5Macle: true } }],
-    ['H5 absolute UNI_OUTPUT_DIR', { UNI_CUSTOM_PLATFORM: 'h5-macle', UNI_OUTPUT_DIR: '/abs/out/h5' }, {}],
+    [
+      'H5 absolute UNI_OUTPUT_DIR',
+      { UNI_CUSTOM_PLATFORM: 'h5-macle', UNI_OUTPUT_DIR: '/abs/out/h5' },
+      {},
+    ],
   ];
 
   return {
@@ -459,7 +475,10 @@ function configMatrixCase() {
         await withEnv(env, async () => {
           const plugin = lib.plugin(options);
           const config = plugin.config();
-          const serialized = config === undefined ? '<undefined>' : JSON.stringify(config).split(REPO_ROOT).join('<REPO>');
+          const serialized =
+            config === undefined
+              ? '<undefined>'
+              : JSON.stringify(config).split(REPO_ROOT).join('<REPO>');
           blocks.push(
             [
               `## ${label}`,
@@ -467,11 +486,15 @@ function configMatrixCase() {
               `plugin:  ${plugin.name} (enforce: ${plugin.enforce}, has configResolved: ${typeof plugin.configResolved}, has closeBundle: ${typeof plugin.closeBundle})`,
               `config:  ${serialized}`,
               `UNI_OUTPUT_DIR after config(): ${process.env.UNI_OUTPUT_DIR === undefined ? '<unset>' : json(process.env.UNI_OUTPUT_DIR).split(REPO_ROOT).join('<REPO>')}`,
-            ].join('\n')
+            ].join('\n'),
           );
         });
       }
-      blocks.push(`## static h5 property`, `typeof uniMaclePlugin.h5: ${typeof lib.plugin.h5}`, `default export === factory: ${lib.plugin.default === undefined ? 'n/a (CJS export =)' : lib.plugin.default === lib.plugin}`);
+      blocks.push(
+        `## static h5 property`,
+        `typeof uniMaclePlugin.h5: ${typeof lib.plugin.h5}`,
+        `default export === factory: ${lib.plugin.default === undefined ? 'n/a (CJS export =)' : lib.plugin.default === lib.plugin}`,
+      );
       return blocks.join('\n\n');
     },
   };
@@ -508,7 +531,7 @@ function projectConfigMatrixCase() {
               `## ${label} | ${optionLabel}`,
               `input:  ${source}`,
               `output: ${transformSingleAsset(lib, 'project.config.json', source, options)}`,
-            ].join('\n')
+            ].join('\n'),
           );
         }
       }
@@ -518,7 +541,7 @@ function projectConfigMatrixCase() {
             `## raw input: ${label}`,
             `input:  ${json(source)}`,
             `output: ${transformSingleAsset(lib, 'project.config.json', source, {})}`,
-          ].join('\n')
+          ].join('\n'),
         );
       }
       return withCleanEnv(async () => blocks.join('\n\n'));
@@ -592,7 +615,10 @@ const CLOSE_BUNDLE_SCENARIOS = [
       UNI_CUSTOM_PLATFORM: 'mp-macle',
       UNI_OUTPUT_DIR: path.join(root, 'dist', 'dev', 'mp-weixin'),
     }),
-    resolved: (root) => ({ root: path.join(root, 'project'), build: { outDir: 'ignored-by-plugin' } }),
+    resolved: (root) => ({
+      root: path.join(root, 'project'),
+      build: { outDir: 'ignored-by-plugin' },
+    }),
     files: {
       'project/static/src.txt': 'project static',
       'dist/dev/mp-weixin/static/leaked.js': 'leaked static',
@@ -616,7 +642,9 @@ function closeBundleCases() {
           writeFile(path.join(root, relative), content);
         }
         const project = path.join(root, 'project');
-        const outDir = scenario.outDir ? scenario.outDir(root) : path.join(root, 'dist', 'dev', 'mp-macle');
+        const outDir = scenario.outDir
+          ? scenario.outDir(root)
+          : path.join(root, 'dist', 'dev', 'mp-macle');
         const viewDir = path.join(root, 'vendor-view');
         if (scenario.view) {
           writeFile(path.join(viewDir, 'index.html'), '<html>vendor viewer</html>\n');
@@ -625,7 +653,10 @@ function closeBundleCases() {
         } else {
           writeFile(path.join(viewDir, 'placeholder.txt'), 'unused');
         }
-        const options = { isAutoOpenReport: false, viewTemplateDir: scenario.view ? viewDir : path.join(root, 'missing-view') };
+        const options = {
+          isAutoOpenReport: false,
+          viewTemplateDir: scenario.view ? viewDir : path.join(root, 'missing-view'),
+        };
 
         const run = async () => {
           const plugin = lib.plugin(options);
@@ -643,10 +674,16 @@ function closeBundleCases() {
             ? await withEnv(scenario.env(root), run)
             : await withCleanEnv(run);
 
-        const sections = [`## ${scenario.title}`, '', '### dist', snapshotTree(path.join(root, 'dist'))];
+        const sections = [
+          `## ${scenario.title}`,
+          '',
+          '### dist',
+          snapshotTree(path.join(root, 'dist')),
+        ];
         for (const extra of ['project', 'input']) {
           const staticDir = path.join(root, extra, 'static');
-          if (fs.existsSync(staticDir)) sections.push('', `### ${extra}/static`, snapshotTree(staticDir));
+          if (fs.existsSync(staticDir))
+            sections.push('', `### ${extra}/static`, snapshotTree(staticDir));
         }
         sections.push('', '### console.log', logs.join('\n'));
         return sections.join('\n');
@@ -707,10 +744,18 @@ const REPORTER_JSON_RECORDS = [
       usingComponents: {},
     }),
   ],
-  ['app-lowercase-subpackages.json', json({ window: {}, subpackages: [{ root: 'sub', pages: [] }] })],
+  [
+    'app-lowercase-subpackages.json',
+    json({ window: {}, subpackages: [{ root: 'sub', pages: [] }] }),
+  ],
   [
     'pages/index/index.json',
-    json({ navigationBarTitleText: 'Home', backgroundColor: '#fff', disableScroll: true, usingComponents: {} }),
+    json({
+      navigationBarTitleText: 'Home',
+      backgroundColor: '#fff',
+      disableScroll: true,
+      usingComponents: {},
+    }),
   ],
   ['pages/all-unsupported/index.json', json({ backgroundColor: '#fff', disableScroll: true })],
   ['components/x/index.json', json({ component: true, usingComponents: {} })],
@@ -729,7 +774,9 @@ async function reporterRun(lib, root, reporterOptions) {
   writeFile(path.join(viewDir, 'css', 'index.css'), '.x{}\n');
 
   const writeReportInto = async (reportOutDir) => {
-    const { lines } = await captureConsole('log', () => reporter.writeReport(entryDir, reportOutDir));
+    const { lines } = await captureConsole('log', () =>
+      reporter.writeReport(entryDir, reportOutDir),
+    );
     return { logs: lines, tree: snapshotTree(reportOutDir) };
   };
 
@@ -743,7 +790,10 @@ async function reporterRun(lib, root, reporterOptions) {
   reporter.recordTemplate('pages/index/index.wxml', REPORTER_TEMPLATE);
   reporter.recordTemplate('components/empty/index.wxml', '');
 
-  const calledApis = lib.script.transformJsToMacle(REPORTER_SCRIPT, 'pages/index/index.js').calledApis;
+  const calledApis = lib.script.transformJsToMacle(
+    REPORTER_SCRIPT,
+    'pages/index/index.js',
+  ).calledApis;
   reporter.recordScript('pages/index/index.js', calledApis);
   reporter.recordScript('common/vendor.js', calledApis);
   reporter.recordScript('pages/no-args/index.js');
@@ -816,9 +866,11 @@ function reporterCases() {
 /* ----------------------------------------------------------------------- h5 */
 
 const H5_HTML = {
-  'with closing head': '<!DOCTYPE html><html><head><title>App</title></head><body><div id="app"></div></body></html>',
+  'with closing head':
+    '<!DOCTYPE html><html><head><title>App</title></head><body><div id="app"></div></body></html>',
   'head without closing tag': '<html><head><title>App</title><body></body></html>',
-  'head with attributes (case-insensitive match)': '<html><HEAD lang="en"><meta charset="utf-8"></HEAD><body></body></html>',
+  'head with attributes (case-insensitive match)':
+    '<html><HEAD lang="en"><meta charset="utf-8"></HEAD><body></body></html>',
   'no head element': '<html><body><div id="app"></div></body></html>',
 };
 
@@ -844,20 +896,22 @@ async function h5Run(lib, root, { options, manifest, pages, html, bundle }) {
         const item = outputBundle[key];
         emitted[key] = { type: item.type, fileName: item.fileName, source: String(item.source) };
       }
-      return [
-        `options: ${json(options)}`,
-        `plugin:  ${plugin.name} (enforce: ${plugin.enforce})`,
-        `config:  ${JSON.stringify(config)}`,
-        '',
-        '### bundle after generateBundle',
-        json(emitted, null, 2),
-      ]
-        .join('\n')
-        // The no-appid fallback embeds a timestamp; buildDist embeds the absolute output path.
-        .replace(/macle_h5_\d+/g, 'macle_h5_<TIMESTAMP>')
-        .split(root)
-        .join('<TMP>');
-    })
+      return (
+        [
+          `options: ${json(options)}`,
+          `plugin:  ${plugin.name} (enforce: ${plugin.enforce})`,
+          `config:  ${JSON.stringify(config)}`,
+          '',
+          '### bundle after generateBundle',
+          json(emitted, null, 2),
+        ]
+          .join('\n')
+          // The no-appid fallback embeds a timestamp; buildDist embeds the absolute output path.
+          .replace(/macle_h5_\d+/g, 'macle_h5_<TIMESTAMP>')
+          .split(root)
+          .join('<TMP>')
+      );
+    }),
   );
 }
 
@@ -911,14 +965,22 @@ function h5Cases() {
     },
     {
       title: 'h5-jssdk-and-vconsole-injected',
-      options: { jssdkPath: 'sdk/js-sdk.min.js', includeVConsole: true, vconsolePath: 'tools/vconsole.min.js' },
+      options: {
+        jssdkPath: 'sdk/js-sdk.min.js',
+        includeVConsole: true,
+        vconsolePath: 'tools/vconsole.min.js',
+      },
       manifest: null,
       pages: null,
       html: H5_HTML['with closing head'],
     },
     {
       title: 'h5-vconsole-requested-but-path-missing-jssdk-path-missing',
-      options: { jssdkPath: 'sdk/does-not-exist.js', includeVConsole: true, vconsolePath: 'tools/nope.js' },
+      options: {
+        jssdkPath: 'sdk/does-not-exist.js',
+        includeVConsole: true,
+        vconsolePath: 'tools/nope.js',
+      },
       manifest: null,
       pages: null,
       html: H5_HTML['with closing head'],
@@ -956,7 +1018,9 @@ function h5Cases() {
       options: {},
       manifest: null,
       pages: null,
-      bundle: { 'assets/app.js': { type: 'chunk', fileName: 'assets/app.js', code: 'console.log(1)' } },
+      bundle: {
+        'assets/app.js': { type: 'chunk', fileName: 'assets/app.js', code: 'console.log(1)' },
+      },
     },
     {
       title: 'h5-pages-json-without-global-style',

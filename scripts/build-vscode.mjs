@@ -12,7 +12,7 @@ const wasmSource = path.join(
   'node_modules',
   'libarchive-wasm',
   'dist',
-  'libarchive.wasm'
+  'libarchive.wasm',
 );
 if (fs.existsSync(wasmSource)) {
   fs.mkdirSync(extensionLibDir, { recursive: true });

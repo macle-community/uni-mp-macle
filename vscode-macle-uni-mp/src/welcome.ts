@@ -28,7 +28,7 @@ function isToolkitExtracted(context: vscode.ExtensionContext): boolean {
 export async function showWelcomePage(
   context: vscode.ExtensionContext,
   onDownload?: () => Promise<void>,
-  force = false
+  force = false,
 ): Promise<void> {
   try {
     if (!force) {
@@ -41,7 +41,11 @@ export async function showWelcomePage(
 
     // If toolkit is already cached or extracted, skip download step and go straight to ready/skip
     if (toolkitCached || toolkitExtracted) {
-      const choice = await vscode.window.showQuickPick<{ label: string; description: string; type: WelcomeChoice }>(
+      const choice = await vscode.window.showQuickPick<{
+        label: string;
+        description: string;
+        type: WelcomeChoice;
+      }>(
         [
           {
             label: 'DevToolkit Ready',
@@ -65,7 +69,7 @@ export async function showWelcomePage(
           title: 'Macle Mini Program - Get Started',
           placeHolder: 'The Macle DevToolkit is already available.',
           ignoreFocusOut: true,
-        }
+        },
       );
 
       if (!choice) {
@@ -80,11 +84,11 @@ export async function showWelcomePage(
             try {
               await onDownload();
               void vscode.window.showInformationMessage(
-                'Macle DevToolkit is ready. You can now compile your uni-app project for Macle.'
+                'Macle DevToolkit is ready. You can now compile your uni-app project for Macle.',
               );
             } catch (error) {
               void vscode.window.showErrorMessage(
-                `Failed to set up Macle DevToolkit: ${String(error)}`
+                `Failed to set up Macle DevToolkit: ${String(error)}`,
               );
             }
           }
@@ -105,7 +109,7 @@ export async function showWelcomePage(
           await context.globalState.update('macle.toolkit.localPath', selected[0].fsPath);
           await context.globalState.update('macle.welcomeShown', true);
           void vscode.window.showInformationMessage(
-            `Macle toolkit path saved: ${selected[0].fsPath}`
+            `Macle toolkit path saved: ${selected[0].fsPath}`,
           );
           break;
         }
@@ -119,7 +123,11 @@ export async function showWelcomePage(
     }
 
     // No toolkit cached — show full options
-    const choice = await vscode.window.showQuickPick<{ label: string; description: string; type: WelcomeChoice }>(
+    const choice = await vscode.window.showQuickPick<{
+      label: string;
+      description: string;
+      type: WelcomeChoice;
+    }>(
       [
         {
           label: 'Download DevToolkit',
@@ -141,7 +149,7 @@ export async function showWelcomePage(
         title: 'Macle Mini Program - Get Started',
         placeHolder: 'How would you like to set up the Macle DevToolkit?',
         ignoreFocusOut: true,
-      }
+      },
     );
 
     if (!choice) {
@@ -156,11 +164,11 @@ export async function showWelcomePage(
           try {
             await onDownload();
             void vscode.window.showInformationMessage(
-              'Macle DevToolkit is ready. You can now compile your uni-app project for Macle.'
+              'Macle DevToolkit is ready. You can now compile your uni-app project for Macle.',
             );
           } catch (error) {
             void vscode.window.showErrorMessage(
-              `Failed to set up Macle DevToolkit: ${String(error)}`
+              `Failed to set up Macle DevToolkit: ${String(error)}`,
             );
           }
         }
@@ -181,7 +189,7 @@ export async function showWelcomePage(
         await context.globalState.update('macle.toolkit.localPath', selected[0].fsPath);
         await context.globalState.update('macle.welcomeShown', true);
         void vscode.window.showInformationMessage(
-          `Macle toolkit path saved: ${selected[0].fsPath}`
+          `Macle toolkit path saved: ${selected[0].fsPath}`,
         );
         break;
       }

@@ -43,7 +43,7 @@ async function promptTaroInitOptions(projectName: string): Promise<TaroInitOptio
       { label: 'Yes (TypeScript)', value: true },
       { label: 'No (JavaScript)', value: false },
     ],
-    { title: 'Use TypeScript?', placeHolder: 'Select language' }
+    { title: 'Use TypeScript?', placeHolder: 'Select language' },
   );
   if (!tsPick) return undefined;
 
@@ -54,7 +54,7 @@ async function promptTaroInitOptions(projectName: string): Promise<TaroInitOptio
       { label: 'Stylus', value: 'Stylus' as const },
       { label: 'None', value: 'None' as const },
     ],
-    { title: 'CSS Preprocessor', placeHolder: 'Select CSS preprocessor' }
+    { title: 'CSS Preprocessor', placeHolder: 'Select CSS preprocessor' },
   );
   if (!cssPick) return undefined;
 
@@ -63,7 +63,7 @@ async function promptTaroInitOptions(projectName: string): Promise<TaroInitOptio
       { label: 'Webpack5', value: 'Webpack5' as const },
       { label: 'Vite', value: 'Vite' as const },
     ],
-    { title: 'Build Compiler', placeHolder: 'Select bundler / compiler' }
+    { title: 'Build Compiler', placeHolder: 'Select bundler / compiler' },
   );
   if (!compilerPick) return undefined;
 
@@ -73,7 +73,7 @@ async function promptTaroInitOptions(projectName: string): Promise<TaroInitOptio
       { label: 'pnpm', value: 'pnpm' as const },
       { label: 'yarn', value: 'yarn' as const },
     ],
-    { title: 'Package Manager', placeHolder: 'Select package manager' }
+    { title: 'Package Manager', placeHolder: 'Select package manager' },
   );
   if (!npmPick) return undefined;
 
@@ -82,7 +82,7 @@ async function promptTaroInitOptions(projectName: string): Promise<TaroInitOptio
       { label: 'No (Recommended)', value: false },
       { label: 'Yes (Compile to ES5)', value: true },
     ],
-    { title: 'Compile to ES5?', placeHolder: 'Choose whether to transpile to ES5' }
+    { title: 'Compile to ES5?', placeHolder: 'Choose whether to transpile to ES5' },
   );
   if (!es5Pick) return undefined;
 
@@ -104,7 +104,7 @@ function quoteShellArg(arg: string): string {
 async function createTerminalProject(
   framework: ProjectFramework,
   projectName: string,
-  destination: string
+  destination: string,
 ): Promise<string | undefined> {
   const projectRoot = path.join(destination, projectName);
   if (fs.existsSync(projectRoot)) {
@@ -163,7 +163,7 @@ async function createTerminalProject(
 
 export async function createPureMacleProject(
   projectName: string,
-  destination: string
+  destination: string,
 ): Promise<string> {
   const projectRoot = path.join(destination, projectName);
   if (fs.existsSync(projectRoot)) {
@@ -206,8 +206,16 @@ export async function createPureMacleProject(
   const pageJs = `// pages/index/index.js\nPage({\n  data: {\n    motto: 'Hello Macle'\n  },\n  onLoad(options) {},\n  onReady() {},\n  onShow() {},\n  onHide() {},\n  onUnload() {}\n});\n`;
   const gitignore = `node_modules/\ndist/\n.macle/\n.DS_Store\n`;
 
-  fs.writeFileSync(path.join(projectRoot, 'project.config.json'), JSON.stringify(projectConfig, null, 2) + '\n', 'utf8');
-  fs.writeFileSync(path.join(projectRoot, 'app.json'), JSON.stringify(appJson, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(
+    path.join(projectRoot, 'project.config.json'),
+    JSON.stringify(projectConfig, null, 2) + '\n',
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(projectRoot, 'app.json'),
+    JSON.stringify(appJson, null, 2) + '\n',
+    'utf8',
+  );
   fs.writeFileSync(path.join(projectRoot, 'app.js'), appJs, 'utf8');
   fs.writeFileSync(path.join(projectRoot, 'app.mass'), appMass, 'utf8');
   fs.writeFileSync(path.join(pagesIndexDir, 'index.json'), pageJson, 'utf8');
@@ -234,7 +242,8 @@ export function detectProjectFramework(projectRoot: string): ProjectFramework {
         ...packageJson.devDependencies,
       };
       if (dependencies['@tarojs/taro'] || dependencies['@tarojs/cli']) return 'taro-react';
-      if (dependencies['@dcloudio/vite-plugin-uni'] || dependencies['@dcloudio/uni-app']) return 'uni-vue';
+      if (dependencies['@dcloudio/vite-plugin-uni'] || dependencies['@dcloudio/uni-app'])
+        return 'uni-vue';
     } catch {
       // ignore
     }
@@ -250,7 +259,8 @@ export function detectProjectFramework(projectRoot: string): ProjectFramework {
   if (
     fs.existsSync(path.join(projectRoot, 'project.config.json')) ||
     (fs.existsSync(path.join(projectRoot, 'app.json')) &&
-      (fs.existsSync(path.join(projectRoot, 'app.mass')) || fs.existsSync(path.join(projectRoot, 'app.js'))))
+      (fs.existsSync(path.join(projectRoot, 'app.mass')) ||
+        fs.existsSync(path.join(projectRoot, 'app.js'))))
   ) {
     return 'pure-macle';
   }
@@ -277,18 +287,20 @@ export async function createMacleProject(): Promise<void> {
         framework: 'taro-react' as const,
       },
     ],
-    { title: 'New Macle Project', placeHolder: 'Choose a framework' }
+    { title: 'New Macle Project', placeHolder: 'Choose a framework' },
   );
   if (!framework) return;
 
-  const projectName = (await vscode.window.showInputBox({
-    prompt: 'Project name',
-    placeHolder: 'my-macle-project',
-    validateInput: (value) =>
-      /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)
-        ? undefined
-        : 'Use letters, numbers, dots, underscores, or hyphens.',
-  }))?.trim();
+  const projectName = (
+    await vscode.window.showInputBox({
+      prompt: 'Project name',
+      placeHolder: 'my-macle-project',
+      validateInput: (value) =>
+        /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)
+          ? undefined
+          : 'Use letters, numbers, dots, underscores, or hyphens.',
+    })
+  )?.trim();
   if (!projectName) return;
 
   const destination = await resolveProjectDestination();
@@ -299,16 +311,20 @@ export async function createMacleProject(): Promise<void> {
       const projectRoot = await createPureMacleProject(projectName, destination);
       const choice = await vscode.window.showInformationMessage(
         `Created Pure Macle project at ${projectRoot}.`,
-        'Open Project'
+        'Open Project',
       );
       if (choice === 'Open Project') {
         await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(projectRoot));
       }
     } else {
-      const projectRoot = await createTerminalProject(framework.framework, projectName, destination);
+      const projectRoot = await createTerminalProject(
+        framework.framework,
+        projectName,
+        destination,
+      );
       if (!projectRoot) return;
       void vscode.window.showInformationMessage(
-        `Creating ${framework.label} project in ${projectRoot}. VS Code will open the project after the scaffold terminal finishes.`
+        `Creating ${framework.label} project in ${projectRoot}. VS Code will open the project after the scaffold terminal finishes.`,
       );
     }
   } catch (error) {
@@ -342,7 +358,8 @@ function parseJsonConfig(source: string): Record<string, unknown> {
     }
     if (char === '/' && next === '*') {
       index += 2;
-      while (index < source.length && !(source[index - 1] === '*' && source[index] === '/')) index += 1;
+      while (index < source.length && !(source[index - 1] === '*' && source[index] === '/'))
+        index += 1;
       normalized += ' ';
       continue;
     }
@@ -351,16 +368,12 @@ function parseJsonConfig(source: string): Record<string, unknown> {
   return JSON.parse(normalized.replace(/,(\s*[}\]])/g, '$1')) as Record<string, unknown>;
 }
 
-function mergeJsonArray(
-  existing: unknown,
-  additions: unknown[],
-  idField: string
-): unknown[] {
+function mergeJsonArray(existing: unknown, additions: unknown[], idField: string): unknown[] {
   const existingItems = Array.isArray(existing) ? existing : [];
   const ids = new Set(
     existingItems
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-      .map((item) => String(item[idField] ?? ''))
+      .map((item) => String(item[idField] ?? '')),
   );
   return [
     ...existingItems,
@@ -390,32 +403,35 @@ function pluginConfigPath(root: string): string | undefined {
 function addPluginToConfig(
   config: string,
   pluginImport: string,
-  commonJs: boolean
+  commonJs: boolean,
 ): string | undefined {
   const imported = commonJs
-    ? config.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\((['"])@macle(?:-community)?\/uni-mp\2\)/)
+    ? config.match(
+        /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\((['"])@macle(?:-community)?\/uni-mp\2\)/,
+      )
     : config.match(/import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])@macle(?:-community)?\/uni-mp\2/);
   const bundledImport = commonJs
     ? config.match(
-        /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\((['"])[^'"]*macle-uni-mp\.cjs\2\)/
+        /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\((['"])[^'"]*macle-uni-mp\.cjs\2\)/,
       )
-    : config.match(
-        /import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])[^'"]*macle-uni-mp\.cjs\2/
-      );
+    : config.match(/import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])[^'"]*macle-uni-mp\.cjs\2/);
   let next = config;
   let pluginName = 'macleUniPlugin';
 
   if (imported) {
     pluginName = imported[1];
     if (pluginImport.startsWith('@macle')) {
-      next = next.replace(imported[0], imported[0].replace(/@macle(?:-community)?\/uni-mp/, pluginImport));
+      next = next.replace(
+        imported[0],
+        imported[0].replace(/@macle(?:-community)?\/uni-mp/, pluginImport),
+      );
     }
   } else if (bundledImport) {
     pluginName = bundledImport[1];
     if (pluginImport.startsWith('@macle')) {
       next = next.replace(
         bundledImport[0],
-        bundledImport[0].replace(/[^'"]*macle-uni-mp\.cjs/, pluginImport)
+        bundledImport[0].replace(/[^'"]*macle-uni-mp\.cjs/, pluginImport),
       );
     }
   } else {
@@ -454,7 +470,7 @@ export function configureProject(root: string, silent = false): string | undefin
   if (!hasNpmPkg && !fs.existsSync(corePath)) {
     if (!silent) {
       void vscode.window.showErrorMessage(
-        'The bundled Macle compiler is missing. Rebuild the VS Code extension package.'
+        'The bundled Macle compiler is missing. Rebuild the VS Code extension package.',
       );
     }
     return undefined;
@@ -482,7 +498,7 @@ export function configureProject(root: string, silent = false): string | undefin
     if (!updated) {
       if (!silent) {
         void vscode.window.showErrorMessage(
-          `Could not safely add the Macle plugin to ${path.basename(configPath)}. Add the bundled plugin to the Vite plugins array manually.`
+          `Could not safely add the Macle plugin to ${path.basename(configPath)}. Add the bundled plugin to the Vite plugins array manually.`,
         );
       }
       return undefined;
@@ -536,7 +552,9 @@ export function ensureUniMaclePluginInjected(root: string): boolean {
 export async function configureRunAndDebug(root?: string): Promise<void> {
   const projectRoot = root ?? projectRootFallback();
   if (!projectRoot) {
-    void vscode.window.showErrorMessage('Open or select a project folder before configuring Run and Debug.');
+    void vscode.window.showErrorMessage(
+      'Open or select a project folder before configuring Run and Debug.',
+    );
     return;
   }
 
@@ -579,7 +597,9 @@ export async function configureRunAndDebug(root?: string): Promise<void> {
     try {
       launch = parseJsonConfig(fs.readFileSync(launchPath, 'utf8'));
     } catch {
-      void vscode.window.showWarningMessage('Existing launch.json was invalid JSON; a valid launch configuration will be created.');
+      void vscode.window.showWarningMessage(
+        'Existing launch.json was invalid JSON; a valid launch configuration will be created.',
+      );
     }
   }
 
@@ -593,7 +613,10 @@ export async function configureRunAndDebug(root?: string): Promise<void> {
     ]);
     if (Array.isArray(launch.configurations)) {
       launch.configurations = launch.configurations.filter(
-        (cfg) => !cfg || typeof cfg !== 'object' || !staleNames.has(String((cfg as Record<string, unknown>).name ?? ''))
+        (cfg) =>
+          !cfg ||
+          typeof cfg !== 'object' ||
+          !staleNames.has(String((cfg as Record<string, unknown>).name ?? '')),
       );
     }
     launchConfigurations = [
@@ -666,7 +689,9 @@ export async function configureRunAndDebug(root?: string): Promise<void> {
     try {
       tasks = parseJsonConfig(fs.readFileSync(tasksPath, 'utf8'));
     } catch {
-      void vscode.window.showWarningMessage('Existing tasks.json was invalid JSON; a valid task configuration will be created.');
+      void vscode.window.showWarningMessage(
+        'Existing tasks.json was invalid JSON; a valid task configuration will be created.',
+      );
     }
   }
 
@@ -697,10 +722,7 @@ export async function configureRunAndDebug(root?: string): Promise<void> {
       {
         label: 'Macle: Build & Run with Simulator',
         dependsOrder: 'sequence',
-        dependsOn: [
-          'Macle: Compile Pure Macle (Debug)',
-          'Macle: Start Simulator',
-        ],
+        dependsOn: ['Macle: Compile Pure Macle (Debug)', 'Macle: Start Simulator'],
         problemMatcher: [],
       },
       {
@@ -765,7 +787,7 @@ export async function configureRunAndDebug(root?: string): Promise<void> {
 
   const choice = await vscode.window.showInformationMessage(
     'Run and Debug configurations were added to .vscode/launch.json and .vscode/tasks.json.',
-    'Open Launch'
+    'Open Launch',
   );
   if (choice === 'Open Launch') {
     await vscode.commands.executeCommand('workbench.action.debug.selectandstart');

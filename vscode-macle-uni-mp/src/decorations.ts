@@ -37,7 +37,7 @@ export function createConditionalDecorations(context: vscode.ExtensionContext): 
     for (let line = 0; line < editor.document.lineCount; line++) {
       const source = editor.document.lineAt(line).text;
       const match = source.match(
-        /^\s*(?:\/\/|<!--|\/\*)\s*#(?:(ifdef|ifndef)\s+MP-MACLE\b|(else|endif)\b)/
+        /^\s*(?:\/\/|<!--|\/\*)\s*#(?:(ifdef|ifndef)\s+MP-MACLE\b|(else|endif)\b)/,
       );
       if (!match) continue;
 
@@ -68,7 +68,7 @@ export function createConditionalDecorations(context: vscode.ExtensionContext): 
         const block = stack.pop()!;
         const range = new vscode.Range(
           new vscode.Position(block.startLine, 0),
-          editor.document.lineAt(line).range.end
+          editor.document.lineAt(line).range.end,
         );
         (block.initialIncludesMacle ? macle : other).push({ range });
       }
@@ -78,7 +78,7 @@ export function createConditionalDecorations(context: vscode.ExtensionContext): 
     for (const block of stack) {
       const range = new vscode.Range(
         new vscode.Position(block.startLine, 0),
-        editor.document.lineAt(finalLine).range.end
+        editor.document.lineAt(finalLine).range.end,
       );
       (block.initialIncludesMacle ? macle : other).push({ range });
     }

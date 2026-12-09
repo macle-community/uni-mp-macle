@@ -95,9 +95,7 @@ export function toolkitConfigPath(context?: vscode.ExtensionContext): string {
       .trim();
     if (override) {
       const expanded = expandUserPath(override);
-      return path.isAbsolute(expanded)
-        ? expanded
-        : path.resolve(context.extensionPath, expanded);
+      return path.isAbsolute(expanded) ? expanded : path.resolve(context.extensionPath, expanded);
     }
     return path.join(context.extensionPath, 'media', 'toolkit-config.json');
   }
@@ -178,9 +176,14 @@ export function getMacleTargetPaths(projectRoot: string): MacleTargetPaths {
   };
 }
 
-export function resolveMacleCompiler(context?: vscode.ExtensionContext): ResolvedCompiler | undefined {
+export function resolveMacleCompiler(
+  context?: vscode.ExtensionContext,
+): ResolvedCompiler | undefined {
   // 1. User configuration setting: macle.compiler.path
-  const customPathRaw = vscode.workspace.getConfiguration('macle').get<string>('compiler.path')?.trim();
+  const customPathRaw = vscode.workspace
+    .getConfiguration('macle')
+    .get<string>('compiler.path')
+    ?.trim();
   const customPath = customPathRaw ? expandUserPath(customPathRaw) : '';
   if (customPath && fs.existsSync(customPath)) {
     if (customPath.endsWith('.js')) {
@@ -215,8 +218,18 @@ export function resolveMacleCompiler(context?: vscode.ExtensionContext): Resolve
         const candidates = [
           path.join(localToolkit, compilerFolder, compilerExecutable),
           path.join(localToolkit, compilerArchiveName, compilerExecutable),
-          path.join(localToolkit, config.toolkit.contentsFolder, compilerArchiveName, compilerExecutable),
-          path.join(localToolkit, 'DevToolkit_26.6.0-LG0001', 'Macle_26.6.0-LG0001_Engine_Compiler', compilerExecutable),
+          path.join(
+            localToolkit,
+            config.toolkit.contentsFolder,
+            compilerArchiveName,
+            compilerExecutable,
+          ),
+          path.join(
+            localToolkit,
+            'DevToolkit_26.6.0-LG0001',
+            'Macle_26.6.0-LG0001_Engine_Compiler',
+            compilerExecutable,
+          ),
           path.join(localToolkit, 'Macle_25.9.0_Engine_Compiler', compilerExecutable),
         ];
         for (const candidate of candidates) {
@@ -234,11 +247,16 @@ export function resolveMacleCompiler(context?: vscode.ExtensionContext): Resolve
         const toolkitRoot = path.join(
           storageRoot,
           config.toolkit.storageFolder,
-          config.toolkit.version
+          config.toolkit.version,
         );
         const candidates = [
           path.join(toolkitRoot, compilerFolder, compilerExecutable),
-          path.join(toolkitRoot, config.toolkit.contentsFolder, compilerArchiveName, compilerExecutable),
+          path.join(
+            toolkitRoot,
+            config.toolkit.contentsFolder,
+            compilerArchiveName,
+            compilerExecutable,
+          ),
         ];
         for (const candidate of candidates) {
           if (fs.existsSync(candidate)) {

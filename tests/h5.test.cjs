@@ -23,7 +23,8 @@ test('uniMaclePlugin.h5 configures base ./ and emits Macle H5 config files and b
     'index.html': {
       type: 'asset',
       fileName: 'index.html',
-      source: '<!DOCTYPE html><html><head><title>App</title></head><body><div id="app"></div></body></html>',
+      source:
+        '<!DOCTYPE html><html><head><title>App</title></head><body><div id="app"></div></body></html>',
     },
   };
 
@@ -45,7 +46,10 @@ test('uniMaclePlugin.h5 configures base ./ and emits Macle H5 config files and b
   assert.equal(macleCfg.isCompile, false);
 
   assert.ok(bundle['src/lib/macle-h5-bridge.js']);
-  assert.match(bundle['index.html'].source, /<script src="src\/lib\/macle-h5-bridge\.js"><\/script>/);
+  assert.match(
+    bundle['index.html'].source,
+    /<script src="src\/lib\/macle-h5-bridge\.js"><\/script>/,
+  );
 
   // Verify the runtime bridge in a sandbox
   let closed = false;

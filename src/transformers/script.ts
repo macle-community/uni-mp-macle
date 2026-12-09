@@ -202,7 +202,8 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
 })`;
 
 function getManagerPrefix(node: BabelTypes.Node | undefined | null): string | undefined {
-  if (!node || node.type !== CALL_EXPRESSION_TYPE || !isMemberExpression(node.callee)) return undefined;
+  if (!node || node.type !== CALL_EXPRESSION_TYPE || !isMemberExpression(node.callee))
+    return undefined;
   if (!isIdentifier(node.callee.object) || node.callee.object.name !== WX_GLOBAL) return undefined;
   if (!isIdentifier(node.callee.property)) return undefined;
   return CONTEXT_MANAGERS[node.callee.property.name];
@@ -211,7 +212,7 @@ function getManagerPrefix(node: BabelTypes.Node | undefined | null): string | un
 function resolveManagerPrefix(
   astPath: NodePath<CallNode>,
   objName: string,
-  trackedInstances: Record<string, string>
+  trackedInstances: Record<string, string>,
 ): string | undefined {
   if (trackedInstances[objName]) return trackedInstances[objName];
 
@@ -254,7 +255,7 @@ function recordAndRenameWxApi(
   args: CallNode['arguments'],
   propName: string,
   sourceLine: number | undefined,
-  calledApis: CalledApis
+  calledApis: CalledApis,
 ): void {
   recordLine(calledApis, propName, sourceLine);
 
@@ -320,8 +321,14 @@ function rewriteMemberExpression(astPath: NodePath<BabelTypes.MemberExpression>)
   const { object, property, computed } = astPath.node;
   if (computed || !isIdentifier(object) || !isIdentifier(property)) return;
 
-  if (object.name === WX_GLOBAL && !astPath.scope.hasBinding(WX_GLOBAL) && property.name.startsWith('$')) {
-    const cacheExpr = parseExpression('(globalThis.__macleUniCache || (globalThis.__macleUniCache = {}))');
+  if (
+    object.name === WX_GLOBAL &&
+    !astPath.scope.hasBinding(WX_GLOBAL) &&
+    property.name.startsWith('$')
+  ) {
+    const cacheExpr = parseExpression(
+      '(globalThis.__macleUniCache || (globalThis.__macleUniCache = {}))',
+    );
     if (cacheExpr) astPath.node.object = cacheExpr;
     return;
   }
@@ -341,11 +348,12 @@ function rewriteMemberExpression(astPath: NodePath<BabelTypes.MemberExpression>)
 
 function rewriteForInWx(astPath: NodePath<BabelTypes.ForInStatement>): void {
   const { right, body } = astPath.node;
-  if (!isIdentifier(right) || right.name !== WX_GLOBAL || astPath.scope.hasBinding(WX_GLOBAL)) return;
+  if (!isIdentifier(right) || right.name !== WX_GLOBAL || astPath.scope.hasBinding(WX_GLOBAL))
+    return;
   const targetName = findAssignedTargetName(body);
   if (!targetName) return;
   const replacementAst = parseSync(
-    `Object.setPrototypeOf(${targetName}, typeof Proxy === "function" ? new Proxy({}, { get(_, prop) { return ${MA_GLOBAL}[prop]; }, has(_, prop) { return prop in ${MA_GLOBAL}; } }) : ${MA_GLOBAL});`
+    `Object.setPrototypeOf(${targetName}, typeof Proxy === "function" ? new Proxy({}, { get(_, prop) { return ${MA_GLOBAL}[prop]; }, has(_, prop) { return prop in ${MA_GLOBAL}; } }) : ${MA_GLOBAL});`,
   );
   const stmt = replacementAst?.program.body[0];
   if (stmt) {
@@ -354,7 +362,10 @@ function rewriteForInWx(astPath: NodePath<BabelTypes.ForInStatement>): void {
   }
 }
 
-function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: string; calledApis: CalledApis } {
+function transformJsToMacle(
+  code: unknown,
+  filename = 'unknown.js',
+): { code: string; calledApis: CalledApis } {
   const source = typeof code === 'string' ? code : '';
   const calledApis: CalledApis = Object.create(null) as CalledApis;
   const trackedInstances: Record<string, string> = Object.create(null) as Record<string, string>;
@@ -432,7 +443,9 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
                   parentMember.property === astPath.node &&
                   !parentMember.computed;
                 const isObjectKey =
-                  parent.type === 'ObjectProperty' && parent.key === astPath.node && !parent.computed;
+                  parent.type === 'ObjectProperty' &&
+                  parent.key === astPath.node &&
+                  !parent.computed;
 
                 if (
                   astPath.node.name === WX_GLOBAL &&
@@ -453,7 +466,8 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
     if (outCode.includes('createSelectorQuery')) {
       const strictMatch = outCode.match(/^(['"]use strict['"];?\s*)/);
       if (strictMatch) {
-        outCode = strictMatch[1] + MACLE_SQ_PATCH_CODE + '\n' + outCode.slice(strictMatch[1].length);
+        outCode =
+          strictMatch[1] + MACLE_SQ_PATCH_CODE + '\n' + outCode.slice(strictMatch[1].length);
       } else {
         outCode = MACLE_SQ_PATCH_CODE + '\n' + outCode;
       }

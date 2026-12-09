@@ -44,7 +44,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function resolveProjectConfig(root: string): { kind: 'uni-app' | 'pure-macle'; filePath: string } | undefined {
+function resolveProjectConfig(
+  root: string,
+): { kind: 'uni-app' | 'pure-macle'; filePath: string } | undefined {
   for (const candidate of ['pages.json', 'src/pages.json']) {
     const filePath = path.join(root, candidate);
     if (fs.existsSync(filePath)) return { kind: 'uni-app', filePath };
@@ -61,7 +63,10 @@ function isWithin(root: string, target: string): boolean {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-function pageEntries(configuration: PagesConfiguration, kind: 'uni-app' | 'pure-macle'): PageReference[] {
+function pageEntries(
+  configuration: PagesConfiguration,
+  kind: 'uni-app' | 'pure-macle',
+): PageReference[] {
   const result: PageReference[] = [];
   if (Array.isArray(configuration.pages)) {
     for (const entry of configuration.pages) {
@@ -147,18 +152,19 @@ function componentEntryFile(distDirectory: string, entryPath: string): string | 
 export function createMauiLibraryPlan(
   projectRoot: string,
   selectedLibraryDirectory: string,
-  targetFolder: string
+  targetFolder: string,
 ): MauiLibraryPlan {
   const selected = path.resolve(selectedLibraryDirectory);
-  const selectedDist = path.basename(selected).toLowerCase() === 'dist'
-    ? selected
-    : path.join(selected, 'dist');
+  const selectedDist =
+    path.basename(selected).toLowerCase() === 'dist' ? selected : path.join(selected, 'dist');
   if (
     !fs.existsSync(selectedDist) ||
     fs.lstatSync(selectedDist).isSymbolicLink() ||
     !fs.statSync(selectedDist).isDirectory()
   ) {
-    throw new Error('The selected folder must contain the MAUI library dist directory (or be dist itself).');
+    throw new Error(
+      'The selected folder must contain the MAUI library dist directory (or be dist itself).',
+    );
   }
 
   const normalizedTarget = targetFolder.trim();
@@ -176,14 +182,12 @@ export function createMauiLibraryPlan(
   }
   const pagesJsonPath = projectConfig.filePath;
   const configuration: unknown = JSON.parse(fs.readFileSync(pagesJsonPath, 'utf8'));
-  if (!isRecord(configuration)) throw new Error(`${path.basename(pagesJsonPath)} must contain a JSON object.`);
+  if (!isRecord(configuration))
+    throw new Error(`${path.basename(pagesJsonPath)} must contain a JSON object.`);
   const pagesConfiguration = configuration as PagesConfiguration;
   const configRoot = path.dirname(pagesJsonPath);
   const outputDirectory = path.resolve(projectRoot, normalizedTarget);
-  if (
-    outputDirectory === path.resolve(projectRoot) ||
-    !isWithin(projectRoot, outputDirectory)
-  ) {
+  if (outputDirectory === path.resolve(projectRoot) || !isWithin(projectRoot, outputDirectory)) {
     throw new Error('The MAUI target folder must be inside the project.');
   }
   if (isWithin(selectedDist, outputDirectory) || isWithin(outputDirectory, selectedDist)) {
@@ -201,11 +205,12 @@ export function createMauiLibraryPlan(
             .map((ext) => path.resolve(configRoot, `${page.sourcePath}${ext}`))
             .find((candidate) => isWithin(projectRoot, candidate) && fs.existsSync(candidate))
         : path.resolve(configRoot, `${page.sourcePath}.vue`);
-    if (!pageSourcePath || !isWithin(projectRoot, pageSourcePath) || !fs.existsSync(pageSourcePath)) continue;
+    if (!pageSourcePath || !isWithin(projectRoot, pageSourcePath) || !fs.existsSync(pageSourcePath))
+      continue;
 
     const usedTags = referencedMauiTags(
       fs.readFileSync(pageSourcePath, 'utf8'),
-      projectConfig.kind === 'pure-macle'
+      projectConfig.kind === 'pure-macle',
     );
     if (usedTags.size === 0) continue;
 
@@ -229,7 +234,10 @@ export function createMauiLibraryPlan(
         missingEntries.add(tag);
         continue;
       }
-      const targetEntryFile = path.resolve(outputDirectory, path.relative(selectedDist, sourceEntryFile));
+      const targetEntryFile = path.resolve(
+        outputDirectory,
+        path.relative(selectedDist, sourceEntryFile),
+      );
       if (
         fs.existsSync(targetEntryFile) &&
         (!fs.lstatSync(targetEntryFile).isFile() ||
@@ -240,7 +248,7 @@ export function createMauiLibraryPlan(
       }
       registrations[tag] = `/${path.posix.join(
         path.relative(projectRoot, outputDirectory).split(path.sep).join('/'),
-        entryPath
+        entryPath,
       )}`;
     }
 
@@ -261,7 +269,7 @@ export function createMauiLibraryPlan(
 function copyMissingFiles(
   sourceDirectory: string,
   outputDirectory: string,
-  projectRoot: string
+  projectRoot: string,
 ): Pick<MauiCopyResult, 'copiedFiles' | 'skippedConflicts' | 'skippedSymlinks'> {
   let copiedFiles = 0;
   let skippedConflicts = 0;
@@ -329,7 +337,7 @@ function writeJsonAtomically(filePath: string, value: unknown): void {
 export function installMauiLibrary(
   projectRoot: string,
   selectedLibraryDirectory: string,
-  targetFolder: string
+  targetFolder: string,
 ): MauiCopyResult {
   const plan = createMauiLibraryPlan(projectRoot, selectedLibraryDirectory, targetFolder);
   const selected = path.resolve(selectedLibraryDirectory);
@@ -347,7 +355,9 @@ export function installMauiLibrary(
       if (fs.existsSync(pageJsonPath)) {
         const parsed: unknown = JSON.parse(fs.readFileSync(pageJsonPath, 'utf8'));
         if (!isRecord(parsed)) {
-          throw new Error(`${path.relative(projectRoot, pageJsonPath)} must contain a JSON object.`);
+          throw new Error(
+            `${path.relative(projectRoot, pageJsonPath)} must contain a JSON object.`,
+          );
         }
         pageJson = parsed;
       }
@@ -376,7 +386,8 @@ export function installMauiLibrary(
   }
 
   const configuration: unknown = JSON.parse(fs.readFileSync(plan.pagesJsonPath, 'utf8'));
-  if (!isRecord(configuration)) throw new Error('pages.json changed and is no longer a JSON object.');
+  if (!isRecord(configuration))
+    throw new Error('pages.json changed and is no longer a JSON object.');
 
   const updatesByPath = new Map(plan.updates.map((update) => [update.sourcePath, update]));
   let configurationChanged = false;

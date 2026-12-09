@@ -31,15 +31,15 @@ async function main() {
     process.stdout.write(`updated ${path.relative(REPO_ROOT, target)}\n`);
   }
 
-  const stale = fs
-    .readdirSync(EXPECTED_DIR)
-    .filter((name) => !wanted.has(name));
+  const stale = fs.readdirSync(EXPECTED_DIR).filter((name) => !wanted.has(name));
   for (const name of stale) {
     fs.unlinkSync(path.join(EXPECTED_DIR, name));
     process.stdout.write(`removed stale snapshot ${name}\n`);
   }
 
-  process.stdout.write(`\n${cases.length} snapshot(s) written to ${path.relative(REPO_ROOT, EXPECTED_DIR)}\n`);
+  process.stdout.write(
+    `\n${cases.length} snapshot(s) written to ${path.relative(REPO_ROOT, EXPECTED_DIR)}\n`,
+  );
 }
 
 main().catch((error) => {

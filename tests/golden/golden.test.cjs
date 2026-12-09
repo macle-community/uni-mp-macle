@@ -25,7 +25,7 @@ for (const testCase of cases) {
     const expectedPath = path.join(EXPECTED_DIR, testCase.name);
     assert.ok(
       fs.existsSync(expectedPath),
-      `missing snapshot ${expectedPath} — regenerate deliberately with npm run test:golden:update`
+      `missing snapshot ${expectedPath} — regenerate deliberately with npm run test:golden:update`,
     );
     const expected = fs.readFileSync(expectedPath, 'utf8');
     const actual = await testCase.compute(lib);

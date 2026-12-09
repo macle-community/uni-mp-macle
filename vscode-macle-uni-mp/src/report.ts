@@ -73,14 +73,19 @@ function getFindings(payload: ReportPayload): ReportFinding[] {
 
 function isWithinProject(projectRoot: string, filePath: string): boolean {
   const relative = path.relative(projectRoot, filePath);
-  return relative !== '' && !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative);
+  return (
+    relative !== '' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    relative !== '..' &&
+    !path.isAbsolute(relative)
+  );
 }
 
 function sourceMapPosition(
   outputDir: string,
   projectRoot: string,
   fileName: string,
-  generatedLine: number
+  generatedLine: number,
 ): { filePath: string; line: number } | undefined {
   const compiledPath = path.resolve(outputDir, fileName);
   if (!isWithinProject(outputDir, compiledPath)) return undefined;
@@ -93,13 +98,17 @@ function sourceMapPosition(
     const original = originalPositionFor(trace, { line: generatedLine, column: 0 });
     if (!original.source || original.line === null) return undefined;
 
-    const rawSource = original.source.replace(/^file:\/\//, '').replace(/^(?:webpack|vite):\/\//, '');
+    const rawSource = original.source
+      .replace(/^file:\/\//, '')
+      .replace(/^(?:webpack|vite):\/\//, '');
     const candidates = [
       path.resolve(path.dirname(mapPath), map.sourceRoot ?? '', rawSource),
       path.resolve(projectRoot, rawSource.replace(/^[/\\]+/, '')),
       path.resolve(path.dirname(mapPath), rawSource.replace(/^[/\\]+/, '')),
     ];
-    const filePath = candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+    const filePath = candidates.find(
+      (candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile(),
+    );
     if (filePath) return { filePath, line: original.line - 1 };
   } catch {
     return undefined;
@@ -111,7 +120,7 @@ function findComponentSource(
   projectRoot: string,
   outputDir: string,
   fileName: string,
-  componentName: string
+  componentName: string,
 ): { filePath: string; line: number } | undefined {
   const relativeVue = fileName.replace(/\.maml$/, '.vue');
   const candidates = [
@@ -122,7 +131,10 @@ function findComponentSource(
     if (!isWithinProject(projectRoot, filePath) || !fs.existsSync(filePath)) continue;
     const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
     const line = lines.findIndex((source) =>
-      new RegExp(`<\\s*${componentName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s/>])`, 'i').test(source)
+      new RegExp(
+        `<\\s*${componentName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s/>])`,
+        'i',
+      ).test(source),
     );
     if (line >= 0) return { filePath, line };
   }
@@ -132,7 +144,7 @@ function findComponentSource(
 function resolveFindingPosition(
   finding: ReportFinding,
   projectRoot: string,
-  outputDir: string
+  outputDir: string,
 ): { filePath: string; line: number } | undefined {
   if (finding.kind === 'component') {
     return findComponentSource(projectRoot, outputDir, finding.fileName, finding.name);
@@ -161,7 +173,7 @@ function renderReport(findings: ReportFinding[], nonce: string): string {
             <span>${escapeHtml(finding.details)}</span>
           </button>
           ${safeReferenceUrl(finding.doc) ? `<a href="${escapeHtml(safeReferenceUrl(finding.doc)!)}">Reference</a>` : ''}
-        </li>`
+        </li>`,
     )
     .join('');
   const empty = findings.length === 0 ? '<p>No compatibility findings were reported.</p>' : '';
@@ -212,7 +224,7 @@ function safeReferenceUrl(value: string): string | undefined {
 export async function openCompatibilityReport(
   context: vscode.ExtensionContext,
   projectRoot: string,
-  outputDir: string
+  outputDir: string,
 ): Promise<void> {
   let payload: ReportPayload | undefined;
   try {
@@ -223,7 +235,7 @@ export async function openCompatibilityReport(
   }
   if (!payload) {
     void vscode.window.showInformationMessage(
-      'No Macle compatibility report found. Build the project first.'
+      'No Macle compatibility report found. Build the project first.',
     );
     return;
   }
@@ -233,7 +245,7 @@ export async function openCompatibilityReport(
     'macleCompatibilityReport',
     'Macle Compatibility Report',
     vscode.ViewColumn.One,
-    { enableScripts: true, localResourceRoots: [context.extensionUri] }
+    { enableScripts: true, localResourceRoots: [context.extensionUri] },
   );
   const nonce = randomBytes(24).toString('base64');
   panel.webview.html = renderReport(findings, nonce);

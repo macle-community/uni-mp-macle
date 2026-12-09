@@ -77,7 +77,5 @@ export function getMacleComponentDocUrl(componentName: string): string {
   }
 
   const slug = componentDocSlugs[componentName.toLowerCase()];
-  return slug
-    ? `${docsRoot}/${slug}?locale=en_US`
-    : `${docsRoot}?locale=en_US`;
+  return slug ? `${docsRoot}/${slug}?locale=en_US` : `${docsRoot}?locale=en_US`;
 }

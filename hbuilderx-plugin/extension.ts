@@ -50,7 +50,7 @@ async function resolveProjectDir(contextParam: unknown): Promise<string | null> 
  */
 async function configureProjectForMacle(
   projectDir: string,
-  channel: hx.OutputChannel
+  channel: hx.OutputChannel,
 ): Promise<void> {
   const pkgPath = path.join(projectDir, 'package.json');
   let pkg: JsonRecord;
@@ -105,7 +105,10 @@ export default defineConfig({
     let viteContent = fs.readFileSync(viteConfigPath, 'utf8');
     if (!viteContent.includes('@macle/uni-mp')) {
       viteContent = `import uniMacle from '@macle/uni-mp';\n${viteContent}`;
-      viteContent = viteContent.replace(/uni\(\s*\)/, 'uni(), uniMacle({ isAutoOpenReport: false })');
+      viteContent = viteContent.replace(
+        /uni\(\s*\)/,
+        'uni(), uniMacle({ isAutoOpenReport: false })',
+      );
       fs.writeFileSync(viteConfigPath, viteContent, 'utf8');
       channel.appendLine('[Macle] Patched existing vite.config.js with @macle/uni-mp.');
     }
@@ -185,7 +188,9 @@ async function openCompatibilityReport(projectDir: string): Promise<void> {
 
   const reportHtml = candidates.find((candidate) => fs.existsSync(candidate));
   if (!reportHtml) {
-    hx.window.showWarningMessage('No Macle compatibility report found yet. Run a Macle build first.');
+    hx.window.showWarningMessage(
+      'No Macle compatibility report found yet. Run a Macle build first.',
+    );
     return;
   }
 
@@ -200,7 +205,7 @@ function activate(context: hx.ExtensionContext): void {
       const channel = getOutputChannel();
       await configureProjectForMacle(dir, channel);
       hx.window.showInformationMessage(
-        'Project configured for Macle! You can now use Run -> Macle MiniProgram.'
+        'Project configured for Macle! You can now use Run -> Macle MiniProgram.',
       );
     }),
 
@@ -217,7 +222,7 @@ function activate(context: hx.ExtensionContext): void {
     hx.commands.registerCommand('macle.openReport', async (param) => {
       const dir = await resolveProjectDir(param);
       if (dir) await openCompatibilityReport(dir);
-    })
+    }),
   );
 }
 

@@ -48,11 +48,11 @@ function findJssdkFile(entryDir: string, customPath?: string): string | undefine
     path.resolve(process.cwd(), 'node_modules/@macle/jssdk/dist/js-sdk.min.js'),
     path.resolve(
       process.cwd(),
-      'DevToolkit_26.6.0/DevToolkit_26.6.0-LG0001/Macle_26.6.0-LG0001_Engine_JSSDK/dist/js-sdk.min.js'
+      'DevToolkit_26.6.0/DevToolkit_26.6.0-LG0001/Macle_26.6.0-LG0001_Engine_JSSDK/dist/js-sdk.min.js',
     ),
     path.resolve(
       process.cwd(),
-      '../DevToolkit_26.6.0/DevToolkit_26.6.0-LG0001/Macle_26.6.0-LG0001_Engine_JSSDK/dist/js-sdk.min.js'
+      '../DevToolkit_26.6.0/DevToolkit_26.6.0-LG0001/Macle_26.6.0-LG0001_Engine_JSSDK/dist/js-sdk.min.js',
     ),
   ];
   return candidates.find((candidate) => fs.existsSync(candidate));
@@ -111,10 +111,10 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
           ? (manifest['mp-weixin'] as Record<string, any>)
           : {};
       const appid = String(
-        userOptions.appid || mpWeixinCfg.appid || manifest.appid || `macle_h5_${Date.now()}`
+        userOptions.appid || mpWeixinCfg.appid || manifest.appid || `macle_h5_${Date.now()}`,
       );
       const projectName = String(
-        userOptions.projectName || manifest.name || path.basename(entryDir) || 'macle-h5-app'
+        userOptions.projectName || manifest.name || path.basename(entryDir) || 'macle-h5-app',
       );
       const globalStyle =
         pagesJson.globalStyle && typeof pagesJson.globalStyle === 'object'
@@ -141,8 +141,8 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
             setting: { es5: true },
           },
           null,
-          2
-        )
+          2,
+        ),
       );
 
       emitAsset(
@@ -155,8 +155,7 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
             page: {},
             global: {
               window: {
-                navigationBarBackgroundColor:
-                  globalStyle.navigationBarBackgroundColor || '#ffffff',
+                navigationBarBackgroundColor: globalStyle.navigationBarBackgroundColor || '#ffffff',
                 navigationBarTitleText: globalStyle.navigationBarTitleText || projectName,
                 backgroundTextStyle: globalStyle.backgroundTextStyle || 'light',
                 navigationBarTextStyle: globalStyle.navigationBarTextStyle || 'black',
@@ -165,8 +164,8 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
             },
           },
           null,
-          2
-        )
+          2,
+        ),
       );
 
       emitAsset(
@@ -181,8 +180,8 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
             isCompile: false,
           },
           null,
-          2
-        )
+          2,
+        ),
       );
 
       const injectedScripts: string[] = [];
@@ -192,7 +191,11 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
         injectedScripts.push('src/lib/js-sdk.min.js');
       }
 
-      if (userOptions.includeVConsole && userOptions.vconsolePath && fs.existsSync(userOptions.vconsolePath)) {
+      if (
+        userOptions.includeVConsole &&
+        userOptions.vconsolePath &&
+        fs.existsSync(userOptions.vconsolePath)
+      ) {
         emitAsset('src/lib/vconsole.min.js', fs.readFileSync(userOptions.vconsolePath, 'utf8'));
         injectedScripts.push('src/lib/vconsole.min.js');
       }
