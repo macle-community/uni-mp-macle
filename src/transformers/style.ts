@@ -2,8 +2,9 @@ export interface StyleTransformOptions {
   /**
    * Convert rem units to rpx (default: true, using 1rem = 32rpx on a 750rpx/375px base).
    * Pass a number to customize the rpx-per-rem multiplier, or false to disable.
+   * `undefined` is accepted explicitly: the plugin forwards its optional option verbatim.
    */
-  rem2rpx?: boolean | number;
+  rem2rpx?: boolean | number | undefined;
 }
 
 const DEFAULT_RPX_PER_REM = 32;

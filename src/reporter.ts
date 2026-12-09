@@ -9,7 +9,8 @@ import type { CalledApis, Rule, RuleSet, TransformRecord } from './types';
 interface ReporterOptions {
   isAutoOpenReport?: boolean;
   lan?: string;
-  viewTemplateDir?: string;
+  /** `undefined` is accepted explicitly: the plugin forwards its optional option verbatim. */
+  viewTemplateDir?: string | undefined;
 }
 
 interface ReportComponent {

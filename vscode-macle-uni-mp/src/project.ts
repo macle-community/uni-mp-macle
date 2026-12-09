@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { getMacleTargetPaths, resolveMacleProjectName } from './compiler-cli';
+import { resolveMacleProjectName } from './compiler-cli';
 
 export type ProjectFramework = 'taro-react' | 'uni-vue' | 'pure-macle';
 

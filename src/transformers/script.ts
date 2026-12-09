@@ -271,7 +271,8 @@ function recordAndRenameWxApi(
         originalKey = String(prop.key.value);
       }
       if (!originalKey) continue;
-      calledApis[propName].props.push(originalKey);
+      // recordLine() above guarantees that the entry for propName exists.
+      calledApis[propName]!.props.push(originalKey);
       const replacement = paramRules?.[originalKey];
       if (!replacement) continue;
       if (isIdentifier(prop.key)) prop.key.name = replacement;
@@ -309,7 +310,8 @@ function wrapComponentCall(astPath: NodePath<BabelTypes.CallExpression>): boolea
   const wrappedCall: BabelTypes.CallExpression = {
     type: CALL_EXPRESSION_TYPE,
     callee: patchExpr,
-    arguments: [args[0]],
+    // args.length === 1 is checked above, so the single argument is defined.
+    arguments: [args[0]!],
   };
   (wrappedCall as unknown as { __macleWrapped?: boolean }).__macleWrapped = true;
   astPath.replaceWith(wrappedCall);
@@ -466,8 +468,9 @@ function transformJsToMacle(
     if (outCode.includes('createSelectorQuery')) {
       const strictMatch = outCode.match(/^(['"]use strict['"];?\s*)/);
       if (strictMatch) {
-        outCode =
-          strictMatch[1] + MACLE_SQ_PATCH_CODE + '\n' + outCode.slice(strictMatch[1].length);
+        // The prologue pattern has exactly one capture group, so a match always carries group 1.
+        const prologue = strictMatch[1]!;
+        outCode = prologue + MACLE_SQ_PATCH_CODE + '\n' + outCode.slice(prologue.length);
       } else {
         outCode = MACLE_SQ_PATCH_CODE + '\n' + outCode;
       }

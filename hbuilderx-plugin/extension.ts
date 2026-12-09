@@ -37,8 +37,9 @@ async function resolveProjectDir(contextParam: unknown): Promise<string | null> 
   }
 
   const folders = await hx.workspace.getWorkspaceFolders();
-  if (folders && folders.length > 0) {
-    return folders[0].uri.fsPath;
+  const firstFolder = folders?.[0];
+  if (firstFolder) {
+    return firstFolder.uri.fsPath;
   }
 
   hx.window.showErrorMessage('Please open or select a uni-app project folder first.');

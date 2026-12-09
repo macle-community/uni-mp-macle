@@ -21,13 +21,11 @@ import {
   ensureUniMaclePluginInjected,
 } from './project';
 import {
-  ToolkitConfig,
   expandUserPath,
   getMacleTargetPaths,
   loadToolkitConfig,
   resetToolkitConfigCache,
   resolveMacleCompiler,
-  toolkitConfigPath,
 } from './compiler-cli';
 import { showWelcomePage } from './welcome';
 
@@ -888,7 +886,7 @@ async function waitForExtensionVisible(extensionId: string, timeoutMs = 10000): 
  */
 async function installOfficialIdeExtension(
   context: vscode.ExtensionContext,
-  toolkitRoot: string,
+  _toolkitRoot: string,
   ideDirectory: string,
 ): Promise<boolean> {
   const config = loadToolkitConfig(context);
