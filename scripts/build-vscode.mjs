@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const extensionDir = path.join(rootDir, 'vscode-macle-uni-mp');
+const extensionDir = path.join(rootDir, 'vscode');
 const extensionLibDir = path.join(extensionDir, 'lib');
 
 const wasmSource = path.join(

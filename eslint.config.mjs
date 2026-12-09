@@ -21,7 +21,7 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   sonarjs.configs.recommended,
   {
-    files: ['src/**/*.ts', 'vscode-macle-uni-mp/src/**/*.ts', 'scripts/**/*.ts'],
+    files: ['src/**/*.ts', 'vscode/src/**/*.ts', 'scripts/**/*.ts'],
     rules: {
       '@typescript-eslint/no-unused-vars': [
         'error',

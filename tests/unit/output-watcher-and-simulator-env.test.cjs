@@ -29,11 +29,11 @@ const {
   outputSignature,
   didBuildProcessStop,
   waitForOutputChange,
-} = loadTsModule('vscode-macle-uni-mp/src/platform-adapters/fs/output-watcher-utils.ts');
+} = loadTsModule('vscode/src/platform-adapters/fs/output-watcher-utils.ts');
 const {
   requestSimulatorRefresh,
   syncCompiledAppToComposeDebug,
-} = loadTsModule('vscode-macle-uni-mp/src/platform-adapters/simulator/cdp-reloader.ts');
+} = loadTsModule('vscode/src/platform-adapters/simulator/cdp-reloader.ts');
 
 test('isMacleAppRoot and findMacleRootUpwards locate Macle project roots accurately', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'macle-root-test-'));

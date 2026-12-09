@@ -19,11 +19,11 @@
   "scripts": {
     "test": "node --test tests/unit/*.test.cjs tests/integration/*.test.cjs tests/e2e/*.test.cjs",
     "lint": "eslint . --max-warnings=0",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.scripts.json --noEmit && tsc -p vscode-macle-uni-mp/tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.scripts.json --noEmit && tsc -p vscode/tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json && npm run build:scripts && npm run build:vscode",
     "build:scripts": "tsc -p tsconfig.scripts.json",
-    "build:vscode": "tsc -p vscode-macle-uni-mp/tsconfig.json && node scripts/build-vscode.mjs",
-    "package:vscode": "cd vscode-macle-uni-mp && npx @vscode/vsce package",
+    "build:vscode": "tsc -p vscode/tsconfig.json && node scripts/build-vscode.mjs",
+    "package:vscode": "cd vscode && npx @vscode/vsce package",
     "extract-rules": "npm run build:scripts && node scripts/lib/extract-rules.js",
     "prepare": "npm run build"
   },

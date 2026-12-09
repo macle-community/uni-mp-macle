@@ -20,9 +20,9 @@ function loadTsModule(relPath) {
   return mod.exports;
 }
 
-const { BuildCoordinator } = loadTsModule('vscode-macle-uni-mp/src/platform-adapters/process/build-coordinator.ts');
-const { SimulatorService } = loadTsModule('vscode-macle-uni-mp/src/platform-adapters/simulator/simulator-service.ts');
-const { createStructuredLogger, formatLogEntry } = loadTsModule('vscode-macle-uni-mp/src/platform-adapters/process/structured-logger.ts');
+const { BuildCoordinator } = loadTsModule('vscode/src/platform-adapters/process/build-coordinator.ts');
+const { SimulatorService } = loadTsModule('vscode/src/platform-adapters/simulator/simulator-service.ts');
+const { createStructuredLogger, formatLogEntry } = loadTsModule('vscode/src/platform-adapters/process/structured-logger.ts');
 
 function createFakeProcess(opts = {}) {
   const listeners = new Map();
