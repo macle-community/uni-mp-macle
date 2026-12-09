@@ -19,3 +19,5 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - run: npm pack --dry-run
+      - run: npm run package:vscode

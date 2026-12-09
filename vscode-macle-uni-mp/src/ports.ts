@@ -2,10 +2,17 @@ import type { SpawnOptions } from 'node:child_process';
 
 export type ProjectFrameworkKind = 'pure-macle' | 'taro-react' | 'uni-vue';
 
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
 export interface Logger {
   append(text: string): void;
   appendLine(line: string): void;
   show(preserveFocus?: boolean): void;
+  log(level: LogLevel, message: string, error?: unknown): void;
+  debug(message: string): void;
+  info(message: string): void;
+  warn(message: string, error?: unknown): void;
+  error(message: string, error?: unknown): void;
 }
 
 export interface Notifier {

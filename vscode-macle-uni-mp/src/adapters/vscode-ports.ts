@@ -1,13 +1,11 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
 import * as vscode from 'vscode';
-import type { Logger, Notifier, ProcessHandle, ProcessRunner } from '../ports';
+import type { LogLevel, Logger, Notifier, ProcessHandle, ProcessRunner } from '../ports';
+import { createStructuredLogger } from '../toolkit/structured-logger';
 
-export function createVscodeLogger(channel: vscode.OutputChannel): Logger {
-  return {
-    append: (text: string) => channel.append(text),
-    appendLine: (line: string) => channel.appendLine(line),
-    show: (preserveFocus = true) => channel.show(preserveFocus),
-  };
+export function createVscodeLogger(channel: vscode.OutputChannel, minLevel?: LogLevel): Logger {
+  const configuredLevel = minLevel ?? (process.env.MACLE_DEBUG === '1' ? 'debug' : 'info');
+  return createStructuredLogger(channel, configuredLevel);
 }
 
 export function createVscodeNotifier(): Notifier {

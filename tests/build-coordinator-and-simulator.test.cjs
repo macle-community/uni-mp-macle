@@ -22,6 +22,7 @@ function loadTsModule(relPath) {
 
 const { BuildCoordinator } = loadTsModule('vscode-macle-uni-mp/src/build/build-coordinator.ts');
 const { SimulatorService } = loadTsModule('vscode-macle-uni-mp/src/simulator/simulator-service.ts');
+const { createStructuredLogger, formatLogEntry } = loadTsModule('vscode-macle-uni-mp/src/toolkit/structured-logger.ts');
 
 function createFakeProcess(opts = {}) {
   const listeners = new Map();
@@ -99,11 +100,11 @@ test('BuildCoordinator dispatches to matching strategy and prevents concurrent b
 
 test('SimulatorService refreshes running IPC simulator or selects first compatible launcher', async () => {
   const logs = [];
-  const logger = {
+  const logger = createStructuredLogger({
     append: (t) => logs.push(t),
     appendLine: (t) => logs.push(t),
     show: () => {},
-  };
+  });
   const proc = createFakeProcess({ connected: true });
   const launched = [];
 
@@ -139,4 +140,28 @@ test('SimulatorService refreshes running IPC simulator or selects first compatib
   proc.exitCode = 0;
   proc.emit('exit', 0);
   assert.equal(service.isRunning(), false);
+});
+
+test('createStructuredLogger filters by LogLevel and formats error details', () => {
+  const lines = [];
+  const logger = createStructuredLogger(
+    {
+      append: (t) => lines.push(t),
+      appendLine: (t) => lines.push(t),
+      show: () => {},
+    },
+    'warn'
+  );
+
+  logger.debug('hidden debug');
+  logger.info('hidden info');
+  logger.warn('disk space low');
+  logger.error('build crashed', new Error('ENOENT'));
+
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /\[WARN\] disk space low$/);
+  assert.match(lines[1], /\[ERROR\] build crashed: ENOENT/);
+
+  const formatted = formatLogEntry('info', 'ready', undefined, new Date('2026-01-01T00:00:00.000Z'));
+  assert.equal(formatted, '[2026-01-01T00:00:00.000Z] [INFO] ready');
 });

@@ -33,7 +33,8 @@ export class SimulatorService {
     try {
       this.activeProcess.send?.('refresh-simulator');
       return true;
-    } catch {
+    } catch (error) {
+      this.logger.warn('Failed to send IPC refresh to running simulator; launching a new window', error);
       return false;
     }
   }
@@ -47,12 +48,12 @@ export class SimulatorService {
 
   async launch(request: SimulatorLaunchRequest): Promise<boolean> {
     if (this.requestRefresh()) {
-      this.logger.appendLine('Refreshed running Macle simulator window.');
+      this.logger.info('Refreshed running Macle simulator window.');
       return true;
     }
     const launcher = this.launchers.find((candidate) => candidate.canLaunch());
     if (!launcher) {
-      this.logger.appendLine('No compatible Macle simulator launcher available.');
+      this.logger.warn('No compatible Macle simulator launcher available.');
       return false;
     }
     const handle = await launcher.launch(request);
