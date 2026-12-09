@@ -49,17 +49,19 @@ function findAssignedTargetName(node: BabelTypes.Node): string | undefined {
   visit(node);
   return targetName;
 }
-const MACLE_PAGE_PATCH_FN = `(function(opts) {
-  if (typeof ma !== "undefined" && typeof ma.createSelectorQuery === "function" && !ma.__macleSqPatched) {
-    ma.__macleSqPatched = true;
+const MACLE_SQ_PATCH_CODE = `(function() {
+  var __g = typeof globalThis !== "undefined" ? globalThis : {};
+  if (typeof ma !== "undefined" && typeof ma.createSelectorQuery === "function" && !__g.__macleSqPatched) {
+    __g.__macleSqPatched = true;
     var __origCreateSQ = ma.createSelectorQuery;
     ma.createSelectorQuery = function() {
       var q = __origCreateSQ.apply(this, arguments);
       if (q && typeof q.in === "function") {
         var __origIn = q.in;
         q.in = function(comp) {
-          if (comp && (comp.__maExparserNodeId__ || comp.__wxExparserNodeId__)) {
-            return __origIn.call(this, comp);
+          var target = comp && comp.$scope ? comp.$scope : comp;
+          if (target && !target.$vm && (target.__maExparserNodeId__ || target.__wxExparserNodeId__)) {
+            return __origIn.call(this, target);
           }
           return this;
         };
@@ -67,6 +69,10 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
       return q;
     };
   }
+})();`;
+
+const MACLE_PAGE_PATCH_FN = `(function(opts) {
+  ${MACLE_SQ_PATCH_CODE}
   if (opts && (!opts.data || typeof opts.data !== "object")) {
     opts.data = {};
   }
@@ -443,7 +449,16 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
       ],
     });
 
-    return { code: result?.code ?? source, calledApis };
+    let outCode = result?.code ?? source;
+    if (outCode.includes('createSelectorQuery')) {
+      const strictMatch = outCode.match(/^(['"]use strict['"];?\s*)/);
+      if (strictMatch) {
+        outCode = strictMatch[1] + MACLE_SQ_PATCH_CODE + '\n' + outCode.slice(strictMatch[1].length);
+      } else {
+        outCode = MACLE_SQ_PATCH_CODE + '\n' + outCode;
+      }
+    }
+    return { code: outCode, calledApis };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`[uni-mp-macle] Babel skip on ${filename}: ${message}`);

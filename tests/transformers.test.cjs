@@ -189,6 +189,14 @@ test('Component wrapper patches ma.createSelectorQuery().in(comp) when __maExpar
   const validComp = { __maExparserNodeId__: 'node_1' };
   q.in(validComp);
   assert.equal(inCalledWith, validComp);
+
+  inCalledWith = null;
+  q.in({ $scope: validComp });
+  assert.equal(inCalledWith, validComp);
+
+  inCalledWith = null;
+  q.in({ $scope: { __maExparserNodeId__: 'node_1', $vm: {} } });
+  assert.equal(inCalledWith, null);
 });
 
 test('transformJsToMacle wraps wx.login to ma.getAuthCode with default scopes and both code and authCode', async () => {

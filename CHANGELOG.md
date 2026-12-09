@@ -25,6 +25,10 @@
   - Added unit tests in `tests/transformers.test.cjs` and `tests/h5.test.cjs`.
 
 ### VS Code Extension (`vscode-macle-uni-mp`)
+- **Desktop-Only Simulator (`vscode-macle-uni-mp/src/extension.ts`, `vscode-macle-uni-mp/package.json`):**
+  - Removed the embedded in-VS-Code simulator webview and the `macle.simulator.openIn` / `macle.simulator.type` settings. **Build & Run with Simulator** now always opens the standalone Macle desktop simulator (Electron window) — on Linux, macOS, and Windows — with no embedded panel and no silent browser fallback.
+  - The desktop simulator is spawned with an IPC channel and a cleaned environment (`ELECTRON_RUN_AS_NODE` removed, `DISPLAY`/`XAUTHORITY` auto-detected from the X11 socket on Wayland sessions), and rebuilds refresh the running window in place via `refresh-simulator`.
+  - When the desktop simulator cannot start (missing executable, headless machine), the extension shows an explicit **Open Web Simulator** button instead of silently switching; `Macle: Open Web Simulator` remains available as an explicit opt-in.
 - **Partial API Field Warnings (`vscode-macle-uni-mp/src/diagnostics.ts`):**
   - Added `partial-api-field:<apiName>` `Warning` diagnostics (surfaced in the VS Code **Problems** window) when calling `status === 1` APIs with unsupported input options (e.g. `uni.request({ enableHttp2: true })`, `uni.navigateTo({ routeType })`, `uni.showModal({ placeholderText })`) or accessing missing return-value fields via `success(res)` callbacks, destructuring, or variable assignments (e.g. `res.safeArea`, `res.cookies`).
   - Enabled **Open reference** and **Wrap in `#ifndef MP-MACLE`** quick fixes for `partial-api-field` diagnostics.

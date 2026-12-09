@@ -34,441 +34,95 @@ import { showWelcomePage } from './welcome';
 const outputChannel = vscode.window.createOutputChannel('Macle uni-app');
 
 let buildProcess: ChildProcess | undefined;
-let webSimulatorProcess: ChildProcess | undefined;
-let simulatorWebviewPanel: vscode.WebviewPanel | undefined;
-let simulatorServerUrl: string | undefined;
-let currentSimulatorSourceDir: string | undefined;
+// The simulator process this extension started: the desktop simulator, or the
+// web simulator when it was explicitly requested.
+let simulatorProcess: ChildProcess | undefined;
 let pureMacleWatcher: vscode.Disposable | undefined;
 let pureMacleRebuildTimer: NodeJS.Timeout | undefined;
 let isPureMacleRebuilding = false;
 let pendingPureMacleRebuild = false;
 let statusBarItem: vscode.StatusBarItem | undefined;
 
-function buildSimulatorWebviewHtml(url: string): string {
-  const escapedUrl = url.replace(/"/g, '&quot;');
-  return `<!DOCTYPE html>
-<!-- reload:${Date.now()} -->
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src http://localhost:* http://127.0.0.1:*; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Macle Simulator</title>
-  <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: var(--vscode-editor-background, #1e1e1e);
-      color: var(--vscode-foreground, #cccccc);
-      font-family: var(--vscode-font-family, sans-serif);
-      display: flex;
-      flex-direction: column;
-    }
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 4px 10px;
-      height: 34px;
-      box-sizing: border-box;
-      border-bottom: 1px solid var(--vscode-panel-border, #333);
-      background: var(--vscode-editorGroupHeader-tabsBackground, #252526);
-      font-size: 12px;
-      flex-shrink: 0;
-    }
-    .toolbar .url {
-      flex: 1;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      opacity: 0.75;
-    }
-    .toolbar select,
-    .toolbar button {
-      background: var(--vscode-button-secondaryBackground, #3a3d41);
-      color: var(--vscode-button-secondaryForeground, #ffffff);
-      border: 1px solid var(--vscode-dropdown-border, transparent);
-      border-radius: 3px;
-      padding: 3px 8px;
-      font-size: 11px;
-      cursor: pointer;
-    }
-    .toolbar select:hover,
-    .toolbar button:hover {
-      background: var(--vscode-button-secondaryHoverBackground, #45494e);
-    }
-    .stage {
-      flex: 1;
-      min-height: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      box-sizing: border-box;
-      overflow: hidden;
-      background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.04), transparent 70%);
-    }
-    .stage.full-mode {
-      padding: 0;
-    }
-    .phone-wrapper {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transform-origin: center center;
-      flex-shrink: 0;
-    }
-    .phone-frame {
-      position: relative;
-      padding: 14px;
-      border-radius: 46px;
-      background: linear-gradient(145deg, #2d2f34, #17181c);
-      box-shadow:
-        0 20px 50px rgba(0, 0, 0, 0.55),
-        inset 0 0 0 2px #43464e,
-        inset 0 0 0 4px #111215;
-      box-sizing: border-box;
-    }
-    .phone-frame::before,
-    .phone-frame::after {
-      content: '';
-      position: absolute;
-      background: #3a3d44;
-      border-radius: 2px;
-    }
-    /* Volume / power side buttons */
-    .phone-frame::before {
-      left: -3px;
-      top: 115px;
-      width: 3px;
-      height: 54px;
-      box-shadow: 0 66px 0 #3a3d44;
-    }
-    .phone-frame::after {
-      right: -3px;
-      top: 145px;
-      width: 3px;
-      height: 76px;
-    }
-    .phone-screen {
-      position: relative;
-      width: 375px;
-      height: 812px;
-      border-radius: 34px;
-      overflow: hidden;
-      background: #ffffff;
-      display: flex;
-      flex-direction: column;
-      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
-    }
-    .phone-notch-bar {
-      height: 28px;
-      background: #ffffff;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      position: relative;
-      z-index: 2;
-      border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-    }
-    .phone-island {
-      width: 96px;
-      height: 20px;
-      border-radius: 12px;
-      background: #111215;
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      padding-right: 7px;
-      box-sizing: border-box;
-    }
-    .phone-camera {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: radial-gradient(circle at 35% 35%, #3b5998, #0b1020 70%);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-    }
-    .phone-home-bar {
-      height: 18px;
-      background: #ffffff;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      z-index: 2;
-    }
-    .phone-home-indicator {
-      width: 120px;
-      height: 4px;
-      border-radius: 999px;
-      background: rgba(0, 0, 0, 0.25);
-    }
-    iframe {
-      flex: 1;
-      width: 100%;
-      height: 100%;
-      border: none;
-      background: #ffffff;
-      display: block;
-    }
-    /* Full-width mode hides the phone shell */
-    .stage.full-mode .phone-wrapper {
-      width: 100%;
-      height: 100%;
-      transform: none !important;
-    }
-    .stage.full-mode .phone-frame {
-      width: 100%;
-      height: 100%;
-      padding: 0;
-      border-radius: 0;
-      background: none;
-      box-shadow: none;
-    }
-    .stage.full-mode .phone-frame::before,
-    .stage.full-mode .phone-frame::after,
-    .stage.full-mode .phone-notch-bar,
-    .stage.full-mode .phone-home-bar {
-      display: none;
-    }
-    .stage.full-mode .phone-screen {
-      width: 100% !important;
-      height: 100% !important;
-      border-radius: 0;
-      box-shadow: none;
-    }
-  </style>
-</head>
-<body>
-  <div class="toolbar">
-    <span class="url" id="urlLabel">${escapedUrl}</span>
-    <select id="deviceSelect" title="Simulator Device Shape">
-      <option value="375x812" selected>Mobile (375×812)</option>
-      <option value="390x844">Pro (390×844)</option>
-      <option value="412x915">Android (412×915)</option>
-      <option value="full">Full Width</option>
-    </select>
-    <button id="reloadBtn" title="Reload Simulator">Reload</button>
-    <button id="browserBtn" title="Open in External Browser">Open in Browser</button>
-  </div>
-  <div class="stage" id="stage">
-    <div class="phone-wrapper" id="phoneWrapper">
-      <div class="phone-frame" id="phoneFrame">
-        <div class="phone-screen" id="phoneScreen">
-          <div class="phone-notch-bar">
-            <div class="phone-island">
-              <div class="phone-camera"></div>
-            </div>
-          </div>
-          <iframe id="simFrame" src="${escapedUrl}" allow="clipboard-read; clipboard-write"></iframe>
-          <div class="phone-home-bar">
-            <div class="phone-home-indicator"></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-  <script>
-    const vscode = acquireVsCodeApi();
-    const frame = document.getElementById('simFrame');
-    const urlLabel = document.getElementById('urlLabel');
-    const stage = document.getElementById('stage');
-    const phoneWrapper = document.getElementById('phoneWrapper');
-    const phoneFrame = document.getElementById('phoneFrame');
-    const phoneScreen = document.getElementById('phoneScreen');
-    const deviceSelect = document.getElementById('deviceSelect');
-
-    function fitPhone() {
-      const mode = deviceSelect.value;
-      if (mode === 'full') {
-        stage.classList.add('full-mode');
-        phoneWrapper.style.transform = '';
-        return;
-      }
-      stage.classList.remove('full-mode');
-      const [w, h] = mode.split('x').map(Number);
-      phoneScreen.style.width = w + 'px';
-      phoneScreen.style.height = h + 'px';
-
-      const stageRect = stage.getBoundingClientRect();
-      const availW = Math.max(100, stageRect.width - 32);
-      const availH = Math.max(100, stageRect.height - 32);
-      const frameW = phoneFrame.offsetWidth || (w + 28);
-      const frameH = phoneFrame.offsetHeight || (h + 28);
-      const scale = Math.min(1, availW / frameW, availH / frameH);
-      phoneWrapper.style.transform = scale < 1 ? 'scale(' + scale.toFixed(4) + ')' : '';
-    }
-
-    deviceSelect.addEventListener('change', fitPhone);
-    new ResizeObserver(fitPhone).observe(stage);
-    fitPhone();
-
-    document.getElementById('reloadBtn').addEventListener('click', () => {
-      vscode.postMessage({ command: 'reload' });
-    });
-    document.getElementById('browserBtn').addEventListener('click', () => {
-      vscode.postMessage({ command: 'openInBrowser' });
-    });
-  </script>
-</body>
-</html>`;
-}
-
-function openSimulatorInsideVscode(url: string, context: vscode.ExtensionContext): void {
-  simulatorServerUrl = url;
-  if (simulatorWebviewPanel) {
-    simulatorWebviewPanel.reveal(vscode.ViewColumn.Two, true);
-    simulatorWebviewPanel.webview.html = buildSimulatorWebviewHtml(url);
-    return;
-  }
-
-  const panel = vscode.window.createWebviewPanel(
-    'macleSimulator',
-    'Macle Simulator',
-    { viewColumn: vscode.ViewColumn.Two, preserveFocus: true },
-    {
-      enableScripts: true,
-      retainContextWhenHidden: true,
-    }
-  );
-  simulatorWebviewPanel = panel;
-  panel.webview.html = buildSimulatorWebviewHtml(url);
-
-  panel.webview.onDidReceiveMessage(
-    (msg: { command?: string }) => {
-      if (msg?.command === 'openInBrowser' && simulatorServerUrl) {
-        void vscode.env.openExternal(vscode.Uri.parse(simulatorServerUrl));
-      } else if (msg?.command === 'reload' && simulatorServerUrl && simulatorWebviewPanel) {
-        simulatorWebviewPanel.webview.html = buildSimulatorWebviewHtml(simulatorServerUrl);
-      }
-    },
-    undefined,
-    context.subscriptions
-  );
-
-  panel.onDidDispose(() => {
-    if (simulatorWebviewPanel === panel) {
-      simulatorWebviewPanel = undefined;
+function presentSimulatorUrl(url: string, label = 'Macle Simulator'): void {
+  void vscode.env.openExternal(vscode.Uri.parse(url));
+  void vscode.window.showInformationMessage(`${label} started at ${url}`, 'Open in Browser').then((choice) => {
+    if (choice === 'Open in Browser') {
+      void vscode.env.openExternal(vscode.Uri.parse(url));
     }
   });
 }
 
-function presentSimulatorUrl(
-  url: string,
-  context: vscode.ExtensionContext,
-  label = 'Macle Simulator'
-): void {
-  const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
-  if (openIn === 'browser') {
-    void vscode.env.openExternal(vscode.Uri.parse(url));
-    void vscode.window.showInformationMessage(`${label} started at ${url}`, 'Open in Browser').then((choice) => {
-      if (choice === 'Open in Browser') {
-        void vscode.env.openExternal(vscode.Uri.parse(url));
-      }
-    });
-    return;
+function lowestDisplaySocket(directory: string, pattern: RegExp): string | undefined {
+  let names: string[];
+  try {
+    names = fs.readdirSync(directory).filter((name) => pattern.test(name));
+  } catch {
+    return undefined;
   }
-
-  openSimulatorInsideVscode(url, context);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  const ownedByUser = (name: string): boolean => {
+    try {
+      return uid === undefined || fs.statSync(path.join(directory, name)).uid === uid;
+    } catch {
+      return false;
+    }
+  };
+  names.sort((a, b) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, '')));
+  return names.find(ownedByUser) ?? names[0];
 }
 
-function spawnOfficialSimulatorServer(
-  executable: string,
-  cwd: string,
+function findXAuthority(runtimeDir: string): string | undefined {
+  try {
+    const sessionCookies = fs
+      .readdirSync(runtimeDir)
+      .filter((name) => name.startsWith('.mutter-Xwaylandauth.'))
+      .map((name) => path.join(runtimeDir, name));
+    return [...sessionCookies, path.join(runtimeDir, 'gdm', 'Xauthority')].find((file) => fs.existsSync(file));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Environment for the Macle desktop simulator. VS Code exports
+ * ELECTRON_RUN_AS_NODE to its children, which makes an Electron binary start
+ * as a plain Node process instead of opening its window. The simulator launcher
+ * and the simulator itself both switch to browser mode when DISPLAY and
+ * WAYLAND_DISPLAY are unset, so a desktop session the editor did not inherit
+ * is detected from the X11 socket.
+ */
+function desktopSimulatorEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  if (env.DISPLAY || env.WAYLAND_DISPLAY) return env;
+
+  const xSocket = lowestDisplaySocket('/tmp/.X11-unix', /^X\d+$/);
+  if (!xSocket) return env;
+  env.DISPLAY = `:${xSocket.slice(1)}`;
+
+  // GNOME keeps the Xwayland cookie in a per-session file instead of ~/.Xauthority.
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  const runtimeDir = process.env.XDG_RUNTIME_DIR || (uid === undefined ? undefined : `/run/user/${uid}`);
+  const xAuthority = runtimeDir && !env.XAUTHORITY ? findXAuthority(runtimeDir) : undefined;
+  if (xAuthority) env.XAUTHORITY = xAuthority;
+  outputChannel.appendLine(`[Simulator] No display was inherited from the editor; using DISPLAY=${env.DISPLAY}.`);
+  return env;
+}
+
+/**
+ * The desktop simulator is the only one the extension opens on its own. The
+ * browser-based web simulator remains available as an explicit choice.
+ */
+async function offerWebSimulator(
+  message: string,
   outputDir: string,
-  preferredRoot: string,
   context: vscode.ExtensionContext
-): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.ELECTRON_RUN_AS_NODE;
-    currentSimulatorSourceDir = outputDir;
-
-    const args = [
-      '-o',
-      ...(process.platform === 'linux' ? ['--headless'] : []),
-      '--source',
-      outputDir,
-      '--root',
-      preferredRoot,
-      '--mode',
-      'debug',
-    ];
-    outputChannel.appendLine(`Launching official simulator server inside VS Code: ${executable} ${args.join(' ')}`);
-
-    const child = spawn(executable, args, {
-      cwd,
-      env: cleanEnv,
-      stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
-    });
-    webSimulatorProcess = child;
-
-    let settled = false;
-    const finish = (url: string) => {
-      if (settled) return;
-      settled = true;
-      simulatorServerUrl = url;
-      openSimulatorInsideVscode(url, context);
-      resolve(url);
-    };
-
-    child.on('message', (msg) => {
-      if (typeof msg !== 'string') return;
-      outputChannel.appendLine(`[simulator ipc] ${msg}`);
-      if (msg.startsWith('server-started:') || msg.startsWith('server-refreshed:')) {
-        const rawUrl = msg.slice(msg.indexOf(':') + 1).trim();
-        if (rawUrl) {
-          const url = rawUrl.endsWith('/') ? rawUrl : `${rawUrl}/`;
-          if (settled) {
-            simulatorServerUrl = url;
-            openSimulatorInsideVscode(url, context);
-          } else {
-            finish(url);
-          }
-        }
-      }
-    });
-
-    child.stdout?.on('data', (data: Buffer) => {
-      const text = data.toString();
-      outputChannel.append(text);
-      const match = text.match(/https?:\/\/localhost:\d+[^\s]*/);
-      if (match && !settled) {
-        finish(match[0]);
-      }
-    });
-
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-
-    child.on('error', (err) => {
-      if (webSimulatorProcess === child) webSimulatorProcess = undefined;
-      if (!settled) {
-        settled = true;
-        reject(err);
-      }
-    });
-
-    child.on('exit', (code) => {
-      if (webSimulatorProcess === child) webSimulatorProcess = undefined;
-      outputChannel.appendLine(`Simulator server stopped (exit code ${code ?? 0}).`);
-      if (!settled) {
-        settled = true;
-        reject(new Error(`Simulator server exited early with code ${code ?? 0}`));
-      }
-    });
-
-    setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        reject(new Error('Timed out waiting for official simulator server URL.'));
-      }
-    }, 10000);
-  });
+): Promise<void> {
+  outputChannel.appendLine(message);
+  const choice = await vscode.window.showErrorMessage(message, 'Open Web Simulator');
+  if (choice === 'Open Web Simulator') {
+    await openWebSimulator(outputDir, context);
+  }
 }
 
 function syncCompiledAppToComposeDebug(compileApp: string, debugApp: string): void {
@@ -537,33 +191,17 @@ async function reloadSimulatorViaCdp(ports: number[]): Promise<void> {
   }
 }
 
+function requestSimulatorRefresh(): void {
+  if (!simulatorProcess || simulatorProcess.exitCode !== null || !simulatorProcess.connected) return;
+  try {
+    simulatorProcess.send('refresh-simulator');
+  } catch {
+    // ignore a simulator that already closed its channel
+  }
+}
+
 function notifySimulatorReload(port = 30000): void {
-  const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
-  if (
-    webSimulatorProcess &&
-    webSimulatorProcess.exitCode === null &&
-    webSimulatorProcess.connected
-  ) {
-    try {
-      if (openIn !== 'vscode' && !simulatorWebviewPanel && currentSimulatorSourceDir) {
-        webSimulatorProcess.send(
-          `show-simulator:${JSON.stringify({ onlyServer: true, compiledSourcePath: currentSimulatorSourceDir })}`
-        );
-      } else {
-        webSimulatorProcess.send('refresh-simulator');
-      }
-    } catch {
-      // ignore
-    }
-  }
-  if (simulatorWebviewPanel && simulatorServerUrl) {
-    const activeUrl = simulatorServerUrl;
-    setTimeout(() => {
-      if (simulatorWebviewPanel) {
-        simulatorWebviewPanel.webview.html = buildSimulatorWebviewHtml(activeUrl);
-      }
-    }, 250);
-  }
+  requestSimulatorRefresh();
   void reloadSimulatorViaCdp([port, 30002, 30003]);
   for (const p of [port, 30001, 30002]) {
     const req = http.request(
@@ -1389,10 +1027,10 @@ async function openWebSimulator(
     const config = loadToolkitConfig(context);
     const port = config.webSimulator?.port || 30001;
 
-    if (webSimulatorProcess && webSimulatorProcess.exitCode === null) {
-      const activeUrl = simulatorServerUrl || `http://localhost:${port}`;
+    if (simulatorProcess && simulatorProcess.exitCode === null) {
+      const activeUrl = `http://localhost:${port}`;
       outputChannel.appendLine(`Macle Web Simulator is already running at ${activeUrl}`);
-      presentSimulatorUrl(activeUrl, context, 'Macle Web Simulator');
+      presentSimulatorUrl(activeUrl, 'Macle Web Simulator');
       return;
     }
 
@@ -1408,7 +1046,7 @@ async function openWebSimulator(
       cwd: path.dirname(cliPath),
       env: process.env,
     });
-    webSimulatorProcess = child;
+    simulatorProcess = child;
 
     let simulatorOpened = false;
     child.stdout?.on('data', (data: Buffer) => {
@@ -1416,26 +1054,26 @@ async function openWebSimulator(
       outputChannel.append(text);
       if (!simulatorOpened && (text.includes('Local URL:') || text.includes('Dual-Thread:') || text.includes(`:${port}`))) {
         simulatorOpened = true;
-        presentSimulatorUrl(`http://localhost:${port}`, context, 'Macle Web Simulator');
+        presentSimulatorUrl(`http://localhost:${port}`, 'Macle Web Simulator');
       }
     });
     child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
 
     child.on('error', (err) => {
-      if (webSimulatorProcess === child) webSimulatorProcess = undefined;
+      if (simulatorProcess === child) simulatorProcess = undefined;
       outputChannel.appendLine(`Failed to launch Web Simulator: ${err.message}`);
       void vscode.window.showErrorMessage(`Failed to launch Web Simulator: ${err.message}`);
     });
 
     child.on('exit', (code) => {
-      if (webSimulatorProcess === child) webSimulatorProcess = undefined;
+      if (simulatorProcess === child) simulatorProcess = undefined;
       outputChannel.appendLine(`Web Simulator server stopped (exit code ${code ?? 0}).`);
     });
 
     setTimeout(() => {
-      if (!simulatorOpened && webSimulatorProcess === child) {
+      if (!simulatorOpened && simulatorProcess === child) {
         simulatorOpened = true;
-        presentSimulatorUrl(`http://localhost:${port}`, context, 'Macle Web Simulator');
+        presentSimulatorUrl(`http://localhost:${port}`, 'Macle Web Simulator');
       }
     }, 1500);
   } catch (error) {
@@ -1751,125 +1389,46 @@ async function openLinuxSimulator(
 ): Promise<void> {
   try {
     const sim = await ensureLinuxSimulatorInstalled(context);
-    const config = loadToolkitConfig(context);
-    const defaultPort = config.platforms?.linux?.port || 30000;
-    const macleConfig = vscode.workspace.getConfiguration('macle');
-    const simType = macleConfig.get<string>('simulator.type', 'platform');
-    const openIn = macleConfig.get<string>('simulator.openIn', 'vscode');
 
-    if (webSimulatorProcess && webSimulatorProcess.exitCode === null) {
-      if (openIn === 'vscode') {
-        if (webSimulatorProcess.connected) {
-          try {
-            webSimulatorProcess.send('refresh-simulator');
-          } catch {
-            // ignore
-          }
-        }
-        const activeUrl = simulatorServerUrl || `http://localhost:${defaultPort}`;
-        openSimulatorInsideVscode(activeUrl, context);
-        return;
-      }
-      outputChannel.appendLine(`Macle Simulator is already running at http://localhost:${defaultPort}`);
-      presentSimulatorUrl(`http://localhost:${defaultPort}`, context, 'Macle Linux Simulator');
-      return;
+    if (!sim.executable) {
+      throw new Error(
+        `no Macle desktop simulator executable was found (looked in ${sim.dir}). ` +
+        `Install the Macle DevToolkit or point "macle.simulator.path" at the macle-simulator launcher.`
+      );
     }
 
     const preferredRoot = projectRoot() || outputDir;
     outputChannel.show(true);
-    outputChannel.appendLine(`Starting Macle Linux Simulator...`);
+    outputChannel.appendLine(`Starting Macle desktop simulator...`);
+    outputChannel.appendLine(`Executable: ${sim.executable}`);
     outputChannel.appendLine(`Source: ${outputDir}`);
     outputChannel.appendLine(`Root: ${preferredRoot}`);
 
-    const hasDesktopBin = sim.executable && (
-      fs.existsSync(path.join(sim.dir, 'macle-simulator-bin')) ||
-      (sim.executable.endsWith('macle-simulator') && fs.existsSync(sim.executable))
-    );
-    const hasDisplay = Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
-
-    // 1. Open inside VS Code using official simulator server mode (-o + IPC) when preferred
-    if (openIn === 'vscode' && simType !== 'web' && hasDesktopBin && sim.executable) {
-      try {
-        await spawnOfficialSimulatorServer(sim.executable, sim.dir, outputDir, preferredRoot, context);
-        return;
-      } catch (serverErr) {
-        outputChannel.appendLine(
-          `Official simulator server mode failed (${String(serverErr)}). Falling back to web script...`
-        );
-      }
-    }
-
-    let child: ChildProcess;
-    let serverPort = defaultPort;
-
-    if (openIn === 'standalone' && simType !== 'web' && hasDesktopBin && hasDisplay && sim.executable) {
-      outputChannel.appendLine(`Launching native Linux desktop simulator: ${sim.executable}`);
-      child = spawn(sim.executable, ['-s', outputDir, '-r', preferredRoot], {
-        cwd: sim.dir,
-        env: process.env,
-      });
-      webSimulatorProcess = child;
-      child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-      child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-      child.on('error', (err) => {
-        if (webSimulatorProcess === child) webSimulatorProcess = undefined;
-        outputChannel.appendLine(`Failed to launch Linux Simulator: ${err.message}`);
-        void vscode.window.showErrorMessage(`Failed to launch Linux Simulator: ${err.message}`);
-      });
-      child.on('exit', (code) => {
-        if (webSimulatorProcess === child) webSimulatorProcess = undefined;
-        outputChannel.appendLine(`Linux Simulator stopped (exit code ${code ?? 0}).`);
-      });
-      return;
-    }
-
-    outputChannel.appendLine(`Launching Linux web simulator: ${sim.webScript}`);
-    const webSourceDir = fs.existsSync(path.join(outputDir, 'app', 'app-config.json'))
-      ? path.join(outputDir, 'app')
-      : outputDir;
-    child = spawn(process.execPath || 'node', [sim.webScript, '-s', webSourceDir, '-r', preferredRoot], {
+    // Launch with an IPC channel so later builds can refresh the window in
+    // place, the same way the official Macle extension drives it.
+    const child = spawn(sim.executable, ['-s', outputDir, '-r', preferredRoot], {
       cwd: sim.dir,
-      env: process.env,
+      env: desktopSimulatorEnv(),
+      stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     });
-
-    webSimulatorProcess = child;
-    let simulatorOpened = false;
-
-    child.stdout?.on('data', (data: Buffer) => {
-      const text = data.toString();
-      outputChannel.append(text);
-      const urlMatch = text.match(/http:\/\/localhost:(\d+)\/?/);
-      if (urlMatch) {
-        serverPort = parseInt(urlMatch[1], 10);
-      }
-      if (!simulatorOpened && (text.includes('http://localhost') || text.includes('Web Simulator running'))) {
-        simulatorOpened = true;
-        presentSimulatorUrl(`http://localhost:${serverPort}/`, context, 'Macle Linux Simulator');
-      }
-    });
-
+    simulatorProcess = child;
+    child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
     child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-
     child.on('error', (err) => {
-      if (webSimulatorProcess === child) webSimulatorProcess = undefined;
-      outputChannel.appendLine(`Failed to launch Linux Simulator: ${err.message}`);
-      void vscode.window.showErrorMessage(`Failed to launch Linux Simulator: ${err.message}`);
+      if (simulatorProcess === child) simulatorProcess = undefined;
+      outputChannel.appendLine(`Failed to launch Macle desktop simulator: ${err.message}`);
+      void vscode.window.showErrorMessage(`Failed to launch Macle desktop simulator: ${err.message}`);
     });
-
     child.on('exit', (code) => {
-      if (webSimulatorProcess === child) webSimulatorProcess = undefined;
-      outputChannel.appendLine(`Linux Simulator stopped (exit code ${code ?? 0}).`);
+      if (simulatorProcess === child) simulatorProcess = undefined;
+      outputChannel.appendLine(`Macle desktop simulator stopped (exit code ${code ?? 0}).`);
     });
-
-    setTimeout(() => {
-      if (!simulatorOpened && webSimulatorProcess === child) {
-        simulatorOpened = true;
-        presentSimulatorUrl(`http://localhost:${serverPort}/`, context, 'Macle Linux Simulator');
-      }
-    }, 2000);
   } catch (error) {
-    outputChannel.appendLine(`Could not start Macle Linux Simulator: ${String(error)}. Falling back to Web Simulator...`);
-    await openWebSimulator(outputDir, context);
+    await offerWebSimulator(
+      `Could not start the Macle desktop simulator: ${String(error)}`,
+      outputDir,
+      context
+    );
   }
 }
 
@@ -2433,10 +1992,8 @@ async function openDesktopSimulator(
 ): Promise<boolean> {
   const platform = process.platform;
   const config = loadToolkitConfig(context);
-  const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
-  const preferredRoot = projectRoot() || outputDir;
 
-  // 1. Direct launch / VS Code embedded server mode from toolkit
+  // 1. Direct launch desktop simulator from toolkit
   const toolkit = await ensureToolkitInstalled(context);
   if (toolkit.simulatorInstalled) {
     const storagePath = context.globalStorageUri.fsPath;
@@ -2449,15 +2006,6 @@ async function openDesktopSimulator(
         config.platforms.darwin.simulatorDirectory,
         config.platforms.darwin.appName
       );
-      const binPath = path.join(appPath, ...config.platforms.darwin.executableRelativePath);
-      if (openIn === 'vscode' && fs.existsSync(binPath)) {
-        try {
-          await spawnOfficialSimulatorServer(binPath, path.dirname(binPath), outputDir, preferredRoot, context);
-          return true;
-        } catch (err) {
-          outputChannel.appendLine(`macOS embedded simulator server failed: ${String(err)}`);
-        }
-      }
       if (fs.existsSync(appPath)) {
         outputChannel.appendLine(`Launching macOS Desktop Simulator: ${appPath}`);
         spawn('open', ['-a', appPath, '--args', '-s', outputDir], {
@@ -2474,14 +2022,6 @@ async function openDesktopSimulator(
         config.platforms.win32.simulatorDirectory,
         config.platforms.win32.executableName
       );
-      if (openIn === 'vscode' && fs.existsSync(exePath)) {
-        try {
-          await spawnOfficialSimulatorServer(exePath, path.dirname(exePath), outputDir, preferredRoot, context);
-          return true;
-        } catch (err) {
-          outputChannel.appendLine(`Windows embedded simulator server failed: ${String(err)}`);
-        }
-      }
       if (fs.existsSync(exePath)) {
         outputChannel.appendLine(`Launching Windows Desktop Simulator: ${exePath}`);
         spawn(exePath, ['-s', outputDir], {
@@ -2501,10 +2041,7 @@ async function openDesktopSimulator(
       if (!officialExtension.isActive) {
         await officialExtension.activate();
       }
-      const command =
-        openIn === 'vscode'
-          ? 'MiniProgram.commands.tools.simulator'
-          : config.officialExtension.simulatorCommand;
+      const command = config.officialExtension.simulatorCommand;
       await vscode.commands.executeCommand(command);
       outputChannel.appendLine(`Invoked official Macle extension simulator command (${command}).`);
       void vscode.window.showInformationMessage(
@@ -2524,46 +2061,35 @@ async function openMacleSimulator(
   context: vscode.ExtensionContext
 ): Promise<void> {
   const platform = process.platform;
-  const simType = vscode.workspace.getConfiguration('macle').get<string>('simulator.type', 'platform');
-  outputChannel.appendLine(`[Simulator] Opening simulator (mode: ${simType}, platform: ${platform})...`);
+  outputChannel.appendLine(`[Simulator] Opening the Macle desktop simulator (platform: ${platform})...`);
 
-  // If user explicitly configured simulator.type to 'web', open web simulator directly
-  if (simType === 'web') {
-    outputChannel.appendLine(`Launching Web Simulator (configured preference)...`);
-    await openWebSimulator(outputDir, context);
+  if (simulatorProcess && simulatorProcess.exitCode === null) {
+    requestSimulatorRefresh();
+    outputChannel.appendLine('Macle desktop simulator is already running; refreshed it.');
     return;
   }
 
-  // 1. Linux Platform Simulator
   if (platform === 'linux') {
-    try {
-      outputChannel.appendLine(`Launching Macle Linux Simulator (platform priority)...`);
-      await openLinuxSimulator(outputDir, context);
-      return;
-    } catch (linuxError) {
-      outputChannel.appendLine(`Linux platform simulator failed: ${String(linuxError)}. Falling back to Web Simulator...`);
-      await openWebSimulator(outputDir, context);
-      return;
-    }
+    await openLinuxSimulator(outputDir, context);
+    return;
   }
 
-  // 2. macOS and Windows Desktop Platform Simulator
-  if (platform === 'darwin' || platform === 'win32') {
-    try {
-      outputChannel.appendLine(`Launching desktop platform simulator for ${platform}...`);
-      const launched = await openDesktopSimulator(outputDir, context);
-      if (launched) {
-        return;
-      }
-      outputChannel.appendLine(`Desktop platform simulator executable not found. Falling back to Web Simulator...`);
-    } catch (desktopError) {
-      outputChannel.appendLine(`Desktop platform simulator error: ${String(desktopError)}. Falling back to Web Simulator...`);
+  let launched = false;
+  try {
+    launched = await openDesktopSimulator(outputDir, context);
+    if (!launched) {
+      outputChannel.appendLine('No desktop simulator executable is available for this platform.');
     }
+  } catch (desktopError) {
+    outputChannel.appendLine(`Desktop simulator error: ${String(desktopError)}`);
   }
-
-  // 3. Fallback to Web Simulator
-  outputChannel.appendLine(`Launching Web Simulator (fallback)...`);
-  await openWebSimulator(outputDir, context);
+  if (!launched) {
+    await offerWebSimulator(
+      'The Macle desktop simulator is not available on this platform. Open the web simulator instead?',
+      outputDir,
+      context
+    );
+  }
 }
 
 async function selectUniAppProject(): Promise<{ root: string; cli: NonNullable<ReturnType<typeof resolveUniCli>> } | undefined> {
@@ -2656,8 +2182,8 @@ function startCompiledOutputWatcher(
         if (!simulatorOpened) {
           simulatorOpened = true;
           await openMacleSimulator(compileRoot, context);
-        } else if (webSimulatorProcess && webSimulatorProcess.exitCode === null) {
-          await openMacleSimulator(compileRoot, context);
+        } else if (simulatorProcess && simulatorProcess.exitCode === null) {
+          requestSimulatorRefresh();
         } else {
           notifySimulatorReload();
         }
@@ -3387,44 +2913,9 @@ export function activate(context: vscode.ExtensionContext): void {
       startCompiledOutputWatcher(initialRoot, outputDirectory(initialRoot), context, false);
     }
 
-    const resolveH5SimulatorDebugConfig = {
-      resolveDebugConfigurationWithSubstitutedVariables(
-        _folder: vscode.WorkspaceFolder | undefined,
-        debugConfiguration: vscode.DebugConfiguration
-      ): vscode.DebugConfiguration | undefined {
-        const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
-        if (
-          openIn === 'vscode' &&
-          typeof debugConfiguration.name === 'string' &&
-          debugConfiguration.name.includes('Macle') &&
-          typeof debugConfiguration.url === 'string'
-        ) {
-          openSimulatorInsideVscode(debugConfiguration.url, context);
-          // Cancel external Chrome launch so the H5 simulator stays inside VS Code's Webview panel.
-          return undefined;
-        }
-        return debugConfiguration;
-      },
-    };
-    const pwaChromeProvider = vscode.debug.registerDebugConfigurationProvider(
-      'pwa-chrome',
-      resolveH5SimulatorDebugConfig
-    );
-    const chromeProvider = vscode.debug.registerDebugConfigurationProvider(
-      'chrome',
-      resolveH5SimulatorDebugConfig
-    );
-
     const debugSessionListener = vscode.debug.onDidStartDebugSession((session) => {
       if (!session.name.includes('Macle')) return;
-      if (session.type === 'pwa-chrome') {
-        const openIn = vscode.workspace.getConfiguration('macle').get<string>('simulator.openIn', 'vscode');
-        const url = typeof session.configuration?.url === 'string' ? session.configuration.url : undefined;
-        if (openIn === 'vscode' && url) {
-          openSimulatorInsideVscode(url, context);
-        }
-        return;
-      }
+      if (session.type === 'pwa-chrome') return;
       const sessionCwd =
         typeof session.configuration?.cwd === 'string' && fs.existsSync(session.configuration.cwd)
           ? session.configuration.cwd
@@ -3460,8 +2951,6 @@ export function activate(context: vscode.ExtensionContext): void {
       compileRelease,
       openWebSimulatorCommand,
       startWatcherCommand,
-      pwaChromeProvider,
-      chromeProvider,
       debugSessionListener,
       taskListener,
       openReport,
@@ -3492,11 +2981,7 @@ export function deactivate(): void {
     clearTimeout(pureMacleRebuildTimer);
     pureMacleRebuildTimer = undefined;
   }
-  if (simulatorWebviewPanel) {
-    simulatorWebviewPanel.dispose();
-    simulatorWebviewPanel = undefined;
-  }
   if (buildProcess && buildProcess.exitCode === null) buildProcess.kill();
-  if (webSimulatorProcess && webSimulatorProcess.exitCode === null) webSimulatorProcess.kill();
+  if (simulatorProcess && simulatorProcess.exitCode === null) simulatorProcess.kill();
   outputChannel.dispose();
 }
