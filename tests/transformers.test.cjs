@@ -374,7 +374,7 @@ test('transformWxssToMass converts rem to rpx and uniMaclePlugin injects page he
   };
   plugin.generateBundle.call({}, {}, bundle);
 
-  assert.match(bundle['app.mass'].source, /^page \{\n  height: 100%;\n\}/);
+  assert.match(bundle['app.mass'].source, /^page \{\n[ ]{2}height: 100%;\n\}/);
   assert.match(bundle['app.mass'].source, /\.app \{ padding: 32rpx; \}/);
   assert.equal(bundle['pages/index/index.mass'].source, '.p { margin: 32rpx; }');
 });

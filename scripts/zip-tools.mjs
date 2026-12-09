@@ -11,8 +11,6 @@
  * and fail with "Invalid file". RAR/7-Zip scan local file headers as a fallback — so do we.
  */
 import fs from 'node:fs';
-import path from 'node:path';
-import zlib from 'node:zlib';
 
 const MB = 1024 * 1024;
 export { MB };
@@ -106,7 +104,13 @@ export function analyzeCentralDirectory(p) {
   } catch (e) {
     report.error = String(e);
   } finally {
-    if (fd !== undefined) try { fs.closeSync(fd); } catch {}
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Best-effort close: the analysis report is returned either way.
+      }
+    }
   }
   return report;
 }

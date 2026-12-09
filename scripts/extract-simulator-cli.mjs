@@ -7,8 +7,6 @@
  *   node scripts/extract-simulator-cli.mjs                       # search + report
  *   node scripts/extract-simulator-cli.mjs <zip> <outdir>        # analyze + extract
  */
-import fs from 'node:fs';
-import path from 'node:path';
 import { runExtract, searchForZips } from './extract-simulator.mjs';
 import { fmtSize } from './zip-tools.mjs';
 

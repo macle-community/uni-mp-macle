@@ -148,8 +148,6 @@ function snapshotTree(root) {
   return lines.length > 0 ? lines.join('\n') : '<empty>';
 }
 
-const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-
 /* ------------------------------------------------------------------ template */
 
 const TEMPLATE_EDGE_INPUTS = [
@@ -725,7 +723,6 @@ const REPORTER_JSON_RECORDS = [
 
 async function reporterRun(lib, root, reporterOptions) {
   const entryDir = path.join(root, 'project');
-  const outDir = path.join(root, 'dist', 'dev', 'mp-macle');
   const viewDir = path.join(root, 'vendor-view');
   writeFile(path.join(viewDir, 'index.html'), '<html><body>vendor viewer</body></html>\n');
   writeFile(path.join(viewDir, 'js', 'data.js'), '// stale data written before the report\n');

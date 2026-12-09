@@ -45,7 +45,6 @@ export function extractByLocalHeaderScan(zipPath, outDir) {
       fs.readSync(fd, header, 0, 30, pos);
       const flags    = header.readUInt16LE(6);
       const method   = header.readUInt16LE(8);
-      const crc32    = header.readUInt32LE(14);
       let compSize   = header.readUInt32LE(18);
       let uncompSize = header.readUInt32LE(22);
       const nameLen  = header.readUInt16LE(26);
@@ -69,7 +68,7 @@ export function extractByLocalHeaderScan(zipPath, outDir) {
             uncompSize = Number(extra.readBigUInt64LE(fp)); fp += 8;
           }
           if (compSize === 0xffffffff && fp + 8 <= ep + 4 + esiz) {
-            compSize = Number(extra.readBigUInt64LE(fp)); fp += 8;
+            compSize = Number(extra.readBigUInt64LE(fp));
           }
         }
         ep += 4 + esiz;
@@ -133,7 +132,11 @@ export function extractByLocalHeaderScan(zipPath, outDir) {
     }
   }
 
-  try { fs.closeSync(fd); } catch {}
+  try {
+    fs.closeSync(fd);
+  } catch {
+    // Best-effort close: extraction results are reported even if the descriptor is already gone.
+  }
   return results;
 }
 
@@ -158,7 +161,9 @@ export function searchForZips(rootDirs, minSize = 1) {
               isZip: sig && sig[0] === 0x50 && sig[1] === 0x4b,
             });
           }
-        } catch {}
+        } catch {
+          // Unreadable entry (broken symlink, permission denied): skip it and keep scanning.
+        }
       }
     }
   };
