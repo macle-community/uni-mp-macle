@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { MacleReporter } = require('../lib/reporter');
+const { RuleCatalog } = require('../lib/rule-catalog');
 const rules = require('../lib/rules');
 
 test('rules export apis, components, globalconfig, and pageconfig catalogs', () => {
@@ -16,6 +17,12 @@ test('rules export apis, components, globalconfig, and pageconfig catalogs', () 
   assert.ok(Object.keys(rules.components).length > 10, 'Expected populated components rule catalog');
   assert.ok(rules.apis.request, 'Expected request API rule');
   assert.ok(rules.components.view, 'Expected view component rule');
+
+  const catalog = new RuleCatalog(rules);
+  assert.ok(catalog.getApiRule('request'), 'RuleCatalog should return request rule');
+  assert.ok(catalog.getComponentRule('view'), 'RuleCatalog should return view rule');
+  assert.equal(catalog.getApiRule('toString'), undefined, 'RuleCatalog must not match Object.prototype keys');
+  assert.equal(catalog.getComponentRule('constructor'), undefined, 'RuleCatalog must not match prototype keys');
 });
 
 test('MacleReporter records template, script, and json compatibility accurately', async () => {

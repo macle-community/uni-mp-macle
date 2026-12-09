@@ -4,6 +4,7 @@ import * as fsExtra from '@macle/fs-extra';
 import open from '@macle/open';
 import { Parser } from 'htmlparser2';
 import { getMacleComponentDocUrl } from './component-docs';
+import { RuleCatalog } from './rule-catalog';
 import type { CalledApis, Rule, RuleSet, TransformRecord } from './types';
 
 interface ReporterOptions {
@@ -57,7 +58,7 @@ function getRuleDoc(rule?: Rule, preferTarget = true): string {
 }
 
 class MacleReporter {
-  private readonly rules: RuleSet;
+  private readonly catalog: RuleCatalog;
   private readonly isAutoOpen: boolean;
   private readonly lan: string;
   private readonly viewTemplateDir: string;
@@ -68,7 +69,7 @@ class MacleReporter {
   private projectName = '';
 
   constructor(configRules: RuleSet, options: ReporterOptions = {}) {
-    this.rules = configRules;
+    this.catalog = new RuleCatalog(configRules);
     this.isAutoOpen = options.isAutoOpenReport ?? true;
     this.lan = options.lan || 'zh';
     this.viewTemplateDir =
@@ -87,12 +88,11 @@ class MacleReporter {
   recordTemplate(fileName: string, rawCode: string): void {
     this.fileNum++;
     const result: TemplateTransform = { type: 'templete', status: 1, components: [] };
-    const compRules = this.rules.components || {};
 
     const parser = new Parser(
       {
         onopentag: (tagName, attrs) => {
-          this.evaluateComponentTag(tagName, attrs, compRules[tagName], result);
+          this.evaluateComponentTag(tagName, attrs, this.catalog.getComponentRule(tagName), result);
         },
       },
       { decodeEntities: false, xmlMode: true }
@@ -141,7 +141,6 @@ class MacleReporter {
   recordScript(fileName: string, calledApis: CalledApis = {}): void {
     this.fileNum++;
     const result: ScriptTransform = { type: 'jsModular', status: 1, openData: [], components: [] };
-    const apiRules = this.rules.apis || {};
 
     for (const [apiName, callInfo] of Object.entries(calledApis)) {
       if (UNI_RUNTIME_APIS.has(apiName)) continue;
@@ -151,7 +150,7 @@ class MacleReporter {
         this.apisLineMap[fileName][apiName] = callInfo.lines;
       }
 
-      this.evaluateApiCall(apiName, callInfo, apiRules[apiName], result);
+      this.evaluateApiCall(apiName, callInfo, this.catalog.getApiRule(apiName), result);
     }
 
     this.transforms[fileName] = result;
@@ -223,9 +222,9 @@ class MacleReporter {
       const data = parsed as Record<string, unknown>;
       this.captureProjectName(fileName, data);
 
-      const ruleSet = fileName.includes('pages/') ? this.rules.pageconfig || {} : this.rules.globalconfig || {};
+      const isPageJson = fileName.includes('pages/');
       for (const key of Object.keys(data)) {
-        this.evaluateJsonKey(key, data[key], ruleSet[key], result);
+        this.evaluateJsonKey(key, data[key], this.catalog.getConfigRule(isPageJson, key), result);
       }
 
       if (result.components.length > 0) result.status = 2;
