@@ -43,6 +43,53 @@ interface ReportSummary {
   notsupport: number;
 }
 
+/**
+ * Report record status codes (1 = fully supported, 2 = partially supported, 3 = unsupported).
+ *
+ * CONTRACT: these values are written into `macle-report/report/js/data.js` and consumed by the
+ * vendor HTML viewer (`@macle/convertor` dist/view). They are different from the *compatibility
+ * rule* statuses in rules.ts (0 = supported, 1 = partial, 2 = unsupported) — never mix the two
+ * domains. Values are frozen; see docs/refactor/phase1/CODEBASE-MAP.md.
+ */
+const REPORT_STATUS_FULLY_SUPPORTED = 1;
+const REPORT_STATUS_PARTIALLY_SUPPORTED = 2;
+const REPORT_STATUS_UNSUPPORTED = 3;
+
+/**
+ * Record type discriminators. CONTRACT: the `templete` spelling is load-bearing — the vendor
+ * viewer matches on it; renaming it breaks the report UI.
+ */
+const TYPE_TEMPLATE = 'templete' as const;
+const TYPE_SCRIPT = 'jsModular' as const;
+const TYPE_JSON = 'jsonModular' as const;
+const TYPE_STYLE = 'wxssModular' as const;
+
+/**
+ * Compatibility-rule statuses (src/rules.ts).
+ *
+ * These belong to the *rule* domain: 0 = supported (never tested for here — a supported rule
+ * produces no finding), 1 = partially supported / differs, 2 = unsupported. They are NOT the
+ * report record statuses above (REPORT_STATUS_*), which use a different scale. Values are frozen
+ * by the generated rules table.
+ */
+const RULE_STATUS_PARTIAL = 1;
+const RULE_STATUS_UNSUPPORTED = 2;
+
+/**
+ * Legacy top-level rule type that needs no compatibility evaluation (config entries of this type
+ * are listed without findings).
+ */
+const RULE_TYPE_SKIPPED = 7;
+
+/** API `body.type`: the API exists on Macle under a different name (`body.value`). */
+const API_BODY_TYPE_RENAMED = 1;
+
+/** Parameter difference kinds (`body.params.props[name].type`). */
+const PARAM_TYPE_UNSUPPORTED = 0;
+const PARAM_TYPE_RENAMED = 1;
+const PARAM_TYPE_DEFAULT_DIFFERS = 4;
+const PARAM_TYPE_IGNORED = 7;
+
 const UNI_RUNTIME_APIS = new Set([
   'createApp',
   'createPage',
@@ -90,7 +137,11 @@ class MacleReporter {
 
   recordTemplate(fileName: string, rawCode: string): void {
     this.fileNum++;
-    const result: TemplateTransform = { type: 'templete', status: 1, components: [] };
+    const result: TemplateTransform = {
+      type: TYPE_TEMPLATE,
+      status: REPORT_STATUS_FULLY_SUPPORTED,
+      components: [],
+    };
     const compRules = this.rules.components || {};
 
     const parser = new Parser(
@@ -105,14 +156,15 @@ class MacleReporter {
             doc: getMacleComponentDocUrl(tagName),
           };
 
-          if (rule.status === 2) {
-            result.status = 3;
+          if (rule.status === RULE_STATUS_UNSUPPORTED) {
+            result.status = REPORT_STATUS_UNSUPPORTED;
             compEntry.attrs = ['不支持此组件'];
           } else {
             const propRules = rule.props || {};
             for (const attrKey of Object.keys(attrs)) {
-              if (propRules[attrKey]?.status === 2) {
-                if (result.status !== 3) result.status = 2;
+              if (propRules[attrKey]?.status === RULE_STATUS_UNSUPPORTED) {
+                if (result.status !== REPORT_STATUS_UNSUPPORTED)
+                  result.status = REPORT_STATUS_PARTIALLY_SUPPORTED;
                 compEntry.attrs.push(attrKey);
               }
             }
@@ -138,7 +190,12 @@ class MacleReporter {
 
   recordScript(fileName: string, calledApis: CalledApis = {}): void {
     this.fileNum++;
-    const result: ScriptTransform = { type: 'jsModular', status: 1, openData: [], components: [] };
+    const result: ScriptTransform = {
+      type: TYPE_SCRIPT,
+      status: REPORT_STATUS_FULLY_SUPPORTED,
+      openData: [],
+      components: [],
+    };
     const apiRules = this.rules.apis || {};
 
     for (const [apiName, callInfo] of Object.entries(calledApis)) {
@@ -152,16 +209,16 @@ class MacleReporter {
       const rule = apiRules[apiName];
       const entry: ReportComponent = { name: `wx.${apiName}`, attrs: [], doc: getRuleDoc(rule) };
 
-      if (!rule || rule.status === 2) {
-        result.status = 3;
+      if (!rule || rule.status === RULE_STATUS_UNSUPPORTED) {
+        result.status = REPORT_STATUS_UNSUPPORTED;
         entry.attrs = ['不支持'];
         result.components.push(entry);
         continue;
       }
 
-      if (rule.status === 1 && rule.body) {
+      if (rule.status === RULE_STATUS_PARTIAL && rule.body) {
         const { body } = rule;
-        if (body.type === 1) {
+        if (body.type === API_BODY_TYPE_RENAMED) {
           entry.attrs.push(`命名差异: wx.${apiName} => ma.${body.value}`);
         }
 
@@ -173,9 +230,11 @@ class MacleReporter {
           const wasUsed = !callInfo.props || callInfo.props.includes(propKey);
           if (!wasUsed) continue;
 
-          if (propRule.type === 0) unsupportedProps.push(propKey);
-          else if (propRule.type === 4) diffProps.push(`${propKey}的默认值`);
-          else if (propRule.type !== 7 && propRule.type !== 1) diffProps.push(propKey);
+          if (propRule.type === PARAM_TYPE_UNSUPPORTED) unsupportedProps.push(propKey);
+          else if (propRule.type === PARAM_TYPE_DEFAULT_DIFFERS)
+            diffProps.push(`${propKey}的默认值`);
+          else if (propRule.type !== PARAM_TYPE_IGNORED && propRule.type !== PARAM_TYPE_RENAMED)
+            diffProps.push(propKey);
         }
 
         if (unsupportedProps.length > 0) {
@@ -187,7 +246,8 @@ class MacleReporter {
 
         if (entry.attrs.length > 0) {
           result.components.push(entry);
-          if (result.status !== 3) result.status = 2;
+          if (result.status !== REPORT_STATUS_UNSUPPORTED)
+            result.status = REPORT_STATUS_PARTIALLY_SUPPORTED;
         }
       }
     }
@@ -197,7 +257,11 @@ class MacleReporter {
 
   recordJson(fileName: string, rawJson: string): void {
     this.fileNum++;
-    const result: JsonTransform = { type: 'jsonModular', status: 1, components: [] };
+    const result: JsonTransform = {
+      type: TYPE_JSON,
+      status: REPORT_STATUS_FULLY_SUPPORTED,
+      components: [],
+    };
 
     try {
       const parsed: unknown = JSON.parse(rawJson);
@@ -217,7 +281,7 @@ class MacleReporter {
 
       for (const key of Object.keys(data)) {
         const rule = ruleSet[key];
-        if (!rule || rule.type === 7) continue;
+        if (!rule || rule.type === RULE_TYPE_SKIPPED) continue;
 
         const entry: ReportComponent = {
           name: key,
@@ -225,25 +289,26 @@ class MacleReporter {
           doc: getRuleDoc(rule, false),
         };
 
-        if (rule.status === 2) {
+        if (rule.status === RULE_STATUS_UNSUPPORTED) {
           entry.attrs = ['属性不支持'];
           result.components.push(entry);
         } else if (
-          rule.status === 1 &&
+          rule.status === RULE_STATUS_PARTIAL &&
           rule.props &&
           typeof data[key] === 'object' &&
           data[key] !== null
         ) {
           for (const subProp of Object.keys(data[key])) {
-            if (rule.props[subProp]?.status === 2) entry.attrs.push(subProp);
+            if (rule.props[subProp]?.status === RULE_STATUS_UNSUPPORTED) entry.attrs.push(subProp);
           }
           if (entry.attrs.length > 0) result.components.push(entry);
         }
       }
 
-      if (result.components.length > 0) result.status = 2;
+      if (result.components.length > 0) result.status = REPORT_STATUS_PARTIALLY_SUPPORTED;
       const totalKeys = Object.keys(data).length;
-      if (totalKeys > 0 && totalKeys === result.components.length) result.status = 3;
+      if (totalKeys > 0 && totalKeys === result.components.length)
+        result.status = REPORT_STATUS_UNSUPPORTED;
     } catch {
       // Invalid JSON is represented as an unflagged report entry, matching prior behavior.
     }
@@ -254,8 +319,8 @@ class MacleReporter {
   recordStyle(fileName: string): void {
     this.fileNum++;
     this.transforms[fileName] = {
-      type: 'wxssModular',
-      status: 1,
+      type: TYPE_STYLE,
+      status: REPORT_STATUS_FULLY_SUPPORTED,
       components: [],
     } satisfies StyleTransform;
   }
@@ -265,11 +330,16 @@ class MacleReporter {
 
     for (const item of Object.values(this.transforms)) {
       concept.modelAll++;
-      if (item.status === 1) concept.completely++;
-      else if (item.status === 2) concept.partial++;
+      if (item.status === REPORT_STATUS_FULLY_SUPPORTED) concept.completely++;
+      else if (item.status === REPORT_STATUS_PARTIALLY_SUPPORTED) concept.partial++;
       else concept.notsupport++;
     }
 
+    /**
+     * CONTRACT: the `window.pageData` payload shape (transforms / apisLineMap / tableInfo /
+     * opening / concept) and the `window.ideLan` global are consumed by the vendor report viewer;
+     * keys — including the Chinese tableInfo keys — are frozen.
+     */
     const reportPayload = {
       transforms: this.transforms,
       apisLineMap: this.apisLineMap,
