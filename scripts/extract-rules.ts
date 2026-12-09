@@ -15,7 +15,7 @@ type JsonRecord = Record<string, unknown>;
 const inputFile = process.argv[2]
   ? path.resolve(process.cwd(), process.argv[2])
   : path.resolve(__dirname, '../../index.js');
-const outputFile = path.resolve(__dirname, '../../src/rules.ts');
+const outputFile = path.resolve(__dirname, '../../src/core/rules/rules.ts');
 
 if (!fs.existsSync(inputFile)) {
   console.error(`[Error] Cannot find source file: ${inputFile}`);
@@ -204,7 +204,7 @@ for (const [apiName, rule] of Object.entries(apis)) {
 }
 
 const outputContent = `// Auto-generated from original index.js by scripts/extract-rules.ts
-import type { Rule } from './types';
+import type { Rule } from '../domain/types';
 
 export const API_RENAME_MAP: Record<string, string> = ${JSON.stringify(apiRenameMap, null, 2)};
 
@@ -233,5 +233,5 @@ export const pageconfig = ${JSON.stringify(pageconfig, null, 2)} as Record<strin
 
 fs.writeFileSync(outputFile, outputContent, 'utf8');
 console.log(
-  `[Extract] Success! Extracted ${Object.keys(apis).length} APIs and ${Object.keys(components).length} components to src/rules.ts`
+  `[Extract] Success! Extracted ${Object.keys(apis).length} APIs and ${Object.keys(components).length} components to src/core/rules/rules.ts`
 );

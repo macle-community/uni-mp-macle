@@ -21,7 +21,7 @@ if (fs.existsSync(wasmSource)) {
 }
 
 await build({
-  entryPoints: [path.join(extensionDir, 'src', 'extension.ts')],
+  entryPoints: [path.join(extensionDir, 'src', 'apps', 'vscode', 'extension.ts')],
   outfile: path.join(extensionLibDir, 'extension.js'),
   bundle: true,
   platform: 'node',

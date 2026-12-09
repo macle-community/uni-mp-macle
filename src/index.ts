@@ -1,11 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as fsExtra from '@macle/fs-extra';
-import { uniMacleH5Plugin, type MacleH5PluginOptions } from './h5';
-import { AssetPipeline, type BundleItem } from './plugin/asset-pipeline';
-import { MacleReporter } from './reporter';
-import { apis, components, globalconfig, pageconfig } from './rules';
-import type { RuleSet } from './types';
+import { uniMacleH5Plugin, type MacleH5PluginOptions } from './core/h5';
+import { AssetPipeline, type BundleItem } from './core/plugin/asset-pipeline';
+import { MacleReporter } from './core/reporter/reporter';
+import { apis, components, globalconfig, pageconfig } from './core/rules/rules';
+import type { RuleSet } from './core/domain/types';
 
 interface MacleVitePlugin {
   name: string;
