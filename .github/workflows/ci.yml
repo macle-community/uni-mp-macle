@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  verify:
+    name: verify (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '22', '24']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint (JS sources)
+        run: npm run lint
+      - name: Format check
+        run: npm run format:check
+      - name: Typecheck (all four projects)
+        run: npm run typecheck
+      - name: Tests (incl. golden characterization)
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Package dry-run
+        run: npm pack --dry-run
