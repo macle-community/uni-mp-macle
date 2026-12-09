@@ -1,11 +1,11 @@
-import fs = require('fs');
-import path = require('path');
+import * as fs from 'fs';
+import * as path from 'path';
 import { MACLE_H5_BRIDGE_SCRIPT } from './bridge';
 
 export interface MacleH5VitePlugin {
   name: string;
   enforce?: 'pre' | 'post';
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 export interface MacleH5PluginOptions {
@@ -18,11 +18,15 @@ export interface MacleH5PluginOptions {
   vconsolePath?: string;
 }
 
-function readJsonSafe(filePath: string): Record<string, any> | undefined {
+function readJsonSafe(filePath: string): Record<string, unknown> | undefined {
   try {
     if (!fs.existsSync(filePath)) return undefined;
-    const raw = fs.readFileSync(filePath, 'utf8').replace(/^\s*\/\/.*$/gm, '');
-    return JSON.parse(raw) as Record<string, any>;
+    const raw = fs
+      .readFileSync(filePath, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => !line.trimStart().startsWith('//'))
+      .join('\n');
+    return JSON.parse(raw) as Record<string, unknown>;
   } catch {
     return undefined;
   }
@@ -91,12 +95,15 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
       };
     },
 
-    configResolved(config: any) {
+    configResolved(config: { root?: string; build: { outDir: string } }) {
       entryDir = process.env.UNI_INPUT_DIR || config.root || process.cwd();
       resolvedOutDir = resolvedOutDir || config.build.outDir;
     },
 
-    generateBundle(_outputOptions: any, bundle: Record<string, any>) {
+    generateBundle(
+      _outputOptions: unknown,
+      bundle: Record<string, { type?: string; fileName?: string; name?: string; source?: unknown }>
+    ) {
       const manifest =
         readJsonSafe(path.join(entryDir, 'src/manifest.json')) ??
         readJsonSafe(path.join(entryDir, 'manifest.json')) ??
@@ -108,7 +115,7 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
 
       const mpWeixinCfg =
         manifest['mp-weixin'] && typeof manifest['mp-weixin'] === 'object'
-          ? (manifest['mp-weixin'] as Record<string, any>)
+          ? (manifest['mp-weixin'] as Record<string, unknown>)
           : {};
       const appid = String(
         userOptions.appid || mpWeixinCfg.appid || manifest.appid || `macle_h5_${Date.now()}`
@@ -118,11 +125,11 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
       );
       const globalStyle =
         pagesJson.globalStyle && typeof pagesJson.globalStyle === 'object'
-          ? (pagesJson.globalStyle as Record<string, any>)
+          ? (pagesJson.globalStyle as Record<string, unknown>)
           : {};
 
       const emitAsset = (fileName: string, source: string): void => {
-        (bundle as Record<string, any>)[fileName] = {
+        bundle[fileName] = {
           type: 'asset',
           fileName,
           name: path.basename(fileName),

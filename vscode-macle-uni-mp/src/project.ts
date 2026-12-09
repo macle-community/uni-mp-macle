@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { getMacleTargetPaths, resolveMacleProjectName } from './compiler-cli';
+import { resolveMacleProjectName } from './compiler-cli';
 
 export type ProjectFramework = 'taro-react' | 'uni-vue' | 'pure-macle';
 
@@ -316,37 +316,51 @@ export async function createMacleProject(): Promise<void> {
   }
 }
 
+function readStringToken(source: string, start: number): { text: string; nextIndex: number } {
+  let text = source[start];
+  let escaped = false;
+  let index = start + 1;
+  while (index < source.length) {
+    const char = source[index];
+    text += char;
+    index += 1;
+    if (escaped) {
+      escaped = false;
+    } else if (char === '\\') {
+      escaped = true;
+    } else if (char === '"') {
+      break;
+    }
+  }
+  return { text, nextIndex: index };
+}
+
 function parseJsonConfig(source: string): Record<string, unknown> {
   let normalized = '';
-  let inString = false;
-  let escaped = false;
-  for (let index = 0; index < source.length; index += 1) {
+  let index = 0;
+  while (index < source.length) {
     const char = source[index];
     const next = source[index + 1];
-    if (inString) {
-      normalized += char;
-      if (escaped) escaped = false;
-      else if (char === '\\') escaped = true;
-      else if (char === '"') inString = false;
-      continue;
-    }
     if (char === '"') {
-      inString = true;
-      normalized += char;
+      const token = readStringToken(source, index);
+      normalized += token.text;
+      index = token.nextIndex;
       continue;
     }
     if (char === '/' && next === '/') {
-      while (index < source.length && source[index] !== '\n') index += 1;
+      const eol = source.indexOf('\n', index);
+      index = eol === -1 ? source.length : eol + 1;
       normalized += '\n';
       continue;
     }
     if (char === '/' && next === '*') {
-      index += 2;
-      while (index < source.length && !(source[index - 1] === '*' && source[index] === '/')) index += 1;
+      const end = source.indexOf('*/', index + 2);
+      index = end === -1 ? source.length : end + 2;
       normalized += ' ';
       continue;
     }
     normalized += char;
+    index += 1;
   }
   return JSON.parse(normalized.replace(/,(\s*[}\]])/g, '$1')) as Record<string, unknown>;
 }
@@ -387,6 +401,13 @@ function pluginConfigPath(root: string): string | undefined {
   return undefined;
 }
 
+function replaceQuotedImport(statement: string, quote: string, pluginImport: string): string {
+  const qStart = statement.indexOf(quote);
+  const qEnd = statement.lastIndexOf(quote);
+  if (qStart < 0 || qEnd <= qStart) return statement;
+  return `${statement.slice(0, qStart + 1)}${pluginImport}${statement.slice(qEnd)}`;
+}
+
 function addPluginToConfig(
   config: string,
   pluginImport: string,
@@ -413,10 +434,7 @@ function addPluginToConfig(
   } else if (bundledImport) {
     pluginName = bundledImport[1];
     if (pluginImport.startsWith('@macle')) {
-      next = next.replace(
-        bundledImport[0],
-        bundledImport[0].replace(/[^'"]*macle-uni-mp\.cjs/, pluginImport)
-      );
+      next = next.replace(bundledImport[0], replaceQuotedImport(bundledImport[0], bundledImport[2], pluginImport));
     }
   } else {
     const importStatement = commonJs
@@ -533,6 +551,55 @@ export function ensureUniMaclePluginInjected(root: string): boolean {
   return Boolean(configureProject(root, true));
 }
 
+function ensureFrameworkScripts(projectRoot: string, framework: ProjectFramework): void {
+  const packageJsonPath = path.join(projectRoot, 'package.json');
+  if (framework === 'pure-macle' || !fs.existsSync(packageJsonPath)) return;
+
+  try {
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as {
+      scripts?: Record<string, string>;
+    };
+    const scripts = packageJson.scripts ?? {};
+    if (framework === 'taro-react') {
+      scripts['dev:h5'] ??= 'npx taro build --type h5 --watch';
+      scripts['dev:macle'] ??= 'npx taro build --type macle --watch';
+      scripts['build:macle'] ??= 'npx taro build --type macle';
+    } else {
+      scripts['dev:h5'] ??= 'uni';
+      scripts['dev:macle'] ??= 'uni -p mp-weixin';
+      scripts['build:macle'] ??= 'uni build -p mp-weixin';
+      configureProject(projectRoot);
+    }
+    packageJson.scripts = scripts;
+    fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2) + '\n', 'utf8');
+  } catch {
+    // Keep configuration going even if package.json has parsing issues
+  }
+}
+
+function readOrInitLaunchJson(launchPath: string): Record<string, unknown> {
+  if (!fs.existsSync(launchPath)) return { version: '0.2.0', configurations: [] };
+  try {
+    return parseJsonConfig(fs.readFileSync(launchPath, 'utf8'));
+  } catch {
+    void vscode.window.showWarningMessage('Existing launch.json was invalid JSON; a valid launch configuration will be created.');
+    return { version: '0.2.0', configurations: [] };
+  }
+}
+
+function pruneStalePureMacleLaunchConfigs(launch: Record<string, unknown>): void {
+  const staleNames = new Set([
+    'Macle: Compile & Debug Pure Macle',
+    'Macle: Build & Run Pure Macle (Terminal)',
+    'Macle: Compile Pure Macle (Debug)',
+    'Macle: Run Pure Macle in Simulator',
+  ]);
+  if (!Array.isArray(launch.configurations)) return;
+  launch.configurations = launch.configurations.filter(
+    (cfg) => !cfg || typeof cfg !== 'object' || !staleNames.has(String((cfg as Record<string, unknown>).name ?? ''))
+  );
+}
+
 export async function configureRunAndDebug(root?: string): Promise<void> {
   const projectRoot = root ?? projectRootFallback();
   if (!projectRoot) {
@@ -542,60 +609,17 @@ export async function configureRunAndDebug(root?: string): Promise<void> {
 
   const framework = detectProjectFramework(projectRoot);
   const projectName = resolveMacleProjectName(projectRoot);
-  const packageJsonPath = path.join(projectRoot, 'package.json');
-
-  if (framework !== 'pure-macle' && fs.existsSync(packageJsonPath)) {
-    try {
-      const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as {
-        dependencies?: Record<string, string>;
-        devDependencies?: Record<string, string>;
-        scripts?: Record<string, string>;
-      };
-
-      const scripts = packageJson.scripts ?? {};
-      if (framework === 'taro-react') {
-        scripts['dev:h5'] ??= 'npx taro build --type h5 --watch';
-        scripts['dev:macle'] ??= 'npx taro build --type macle --watch';
-        scripts['build:macle'] ??= 'npx taro build --type macle';
-      } else {
-        scripts['dev:h5'] ??= 'uni';
-        scripts['dev:macle'] ??= 'uni -p mp-weixin';
-        scripts['build:macle'] ??= 'uni build -p mp-weixin';
-        configureProject(projectRoot);
-      }
-      packageJson.scripts = scripts;
-      fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2) + '\n', 'utf8');
-    } catch {
-      // Keep configuration going even if package.json has parsing issues
-    }
-  }
+  ensureFrameworkScripts(projectRoot, framework);
 
   const vscodeDirectory = path.join(projectRoot, '.vscode');
   fs.mkdirSync(vscodeDirectory, { recursive: true });
 
   const launchPath = path.join(vscodeDirectory, 'launch.json');
-  let launch: Record<string, unknown> = { version: '0.2.0', configurations: [] };
-  if (fs.existsSync(launchPath)) {
-    try {
-      launch = parseJsonConfig(fs.readFileSync(launchPath, 'utf8'));
-    } catch {
-      void vscode.window.showWarningMessage('Existing launch.json was invalid JSON; a valid launch configuration will be created.');
-    }
-  }
+  const launch = readOrInitLaunchJson(launchPath);
 
   let launchConfigurations: Array<Record<string, unknown>>;
   if (framework === 'pure-macle') {
-    const staleNames = new Set([
-      'Macle: Compile & Debug Pure Macle',
-      'Macle: Build & Run Pure Macle (Terminal)',
-      'Macle: Compile Pure Macle (Debug)',
-      'Macle: Run Pure Macle in Simulator',
-    ]);
-    if (Array.isArray(launch.configurations)) {
-      launch.configurations = launch.configurations.filter(
-        (cfg) => !cfg || typeof cfg !== 'object' || !staleNames.has(String((cfg as Record<string, unknown>).name ?? ''))
-      );
-    }
+    pruneStalePureMacleLaunchConfigs(launch);
     launchConfigurations = [
       {
         name: 'Macle: Build & Run with Simulator',

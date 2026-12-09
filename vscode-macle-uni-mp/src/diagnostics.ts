@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { transformSync, type NodePath, type PluginObj, types as BabelTypes } from '@babel/core';
+import { transformSync, type NodePath, type PluginObj, type types as BabelTypes } from '@babel/core';
 import type { ParserPlugin } from '@babel/parser';
 import { getMacleComponentDocUrl } from '../../src/component-docs';
 import { apis, components } from '../../src/rules';
@@ -15,7 +15,13 @@ interface DiagnosticDetails {
 
 type CallNode = BabelTypes.CallExpression | BabelTypes.OptionalCallExpression;
 type MemberNode = BabelTypes.MemberExpression | BabelTypes.OptionalMemberExpression;
-type RulePropsMap = Record<string, Record<string, any>>;
+interface RulePropEntry {
+  desc?: unknown;
+  msg?: unknown;
+  type?: { desc?: unknown } | unknown;
+  [key: string]: unknown;
+}
+type RulePropsMap = Record<string, RulePropEntry>;
 
 function disabledLines(text: string): Set<number> {
   const disabled = new Set<number>();
@@ -86,12 +92,15 @@ function getRulePropsMap(section: unknown): RulePropsMap | undefined {
   return entries.length > 0 ? (Object.fromEntries(entries) as RulePropsMap) : undefined;
 }
 
-function extractFieldDesc(propRule: Record<string, any> | undefined, fallback: string): string {
+function extractFieldDesc(propRule: RulePropEntry | undefined, fallback: string): string {
   if (!propRule) return fallback;
   if (typeof propRule.desc === 'string' && propRule.desc) return propRule.desc;
   if (typeof propRule.msg === 'string' && propRule.msg) return propRule.msg;
-  if (propRule.type && typeof propRule.type === 'object' && typeof propRule.type.desc === 'string' && propRule.type.desc) {
-    return propRule.type.desc;
+  if (propRule.type && typeof propRule.type === 'object') {
+    const typeDesc = (propRule.type as { desc?: unknown }).desc;
+    if (typeof typeDesc === 'string' && typeDesc) {
+      return typeDesc;
+    }
   }
   return fallback;
 }
@@ -139,6 +148,30 @@ function warnOnNodeRange(
   addDiagnostic(collection, document, new vscode.Range(start, end), message, details);
 }
 
+function warnOnResultField(
+  fieldNode: BabelTypes.Node,
+  key: string | undefined,
+  returnProps: RulePropsMap,
+  apiName: string,
+  doc: string,
+  document: vscode.TextDocument,
+  blockOffset: number,
+  disabled: Set<number>,
+  collection: vscode.DiagnosticCollection
+): void {
+  if (!key || !returnProps[key]) return;
+  const desc = extractFieldDesc(returnProps[key], 'This return field is missing or differs on Macle.');
+  warnOnNodeRange(
+    document,
+    blockOffset,
+    disabled,
+    collection,
+    fieldNode,
+    `${apiName} result.${key}: ${desc}`,
+    { kind: 'api', code: 'partial-api-field', name: apiName, doc }
+  );
+}
+
 function warnOnResultAccess(
   paramOrId: BabelTypes.Node | undefined | null,
   scope: NodePath['scope'] | undefined,
@@ -156,45 +189,94 @@ function warnOnResultAccess(
     for (const prop of paramOrId.properties) {
       if (prop.type !== 'ObjectProperty') continue;
       const key = getStaticPropName(prop.key, prop.computed);
-      if (!key || !returnProps[key]) continue;
-      const desc = extractFieldDesc(returnProps[key], 'This return field is missing or differs on Macle.');
-      warnOnNodeRange(
-        document,
-        blockOffset,
-        disabled,
-        collection,
-        prop.key,
-        `${apiName} result.${key}: ${desc}`,
-        { kind: 'api', code: 'partial-api-field', name: apiName, doc }
-      );
+      warnOnResultField(prop.key, key, returnProps, apiName, doc, document, blockOffset, disabled, collection);
     }
     return;
   }
 
-  if (paramOrId.type === 'Identifier' && scope) {
-    const binding = scope.getBinding(paramOrId.name);
-    if (!binding) return;
-    for (const refPath of binding.referencePaths) {
-      const parent = refPath.parentPath?.node;
-      if (
-        !parent ||
-        (parent.type !== 'MemberExpression' && parent.type !== 'OptionalMemberExpression') ||
-        parent.object !== refPath.node
-      ) {
-        continue;
-      }
-      const key = getStaticPropName(parent.property, parent.computed);
-      if (!key || !returnProps[key]) continue;
-      const desc = extractFieldDesc(returnProps[key], 'This return field is missing or differs on Macle.');
-      warnOnNodeRange(
-        document,
-        blockOffset,
-        disabled,
-        collection,
-        parent.property,
-        `${apiName} result.${key}: ${desc}`,
-        { kind: 'api', code: 'partial-api-field', name: apiName, doc }
-      );
+  if (paramOrId.type !== 'Identifier' || !scope) return;
+  const binding = scope.getBinding(paramOrId.name);
+  if (!binding) return;
+  for (const refPath of binding.referencePaths) {
+    const parent = refPath.parentPath?.node;
+    if (
+      !parent ||
+      (parent.type !== 'MemberExpression' && parent.type !== 'OptionalMemberExpression') ||
+      parent.object !== refPath.node
+    ) {
+      continue;
+    }
+    const key = getStaticPropName(parent.property, parent.computed);
+    warnOnResultField(parent.property, key, returnProps, apiName, doc, document, blockOffset, disabled, collection);
+  }
+}
+
+function resolveUnsupportedApiExplanation(rule: (typeof apis)[string]): string {
+  if (typeof rule.body?.msg === 'string') return rule.body.msg;
+  if (typeof rule.desc === 'string') return rule.desc;
+  return 'This API is not supported by Macle.';
+}
+
+function inspectOptionProperty(
+  astPath: NodePath<CallNode>,
+  prop: BabelTypes.ObjectProperty,
+  index: number,
+  paramProps: RulePropsMap | undefined,
+  returnProps: RulePropsMap | undefined,
+  apiName: string,
+  doc: string,
+  document: vscode.TextDocument,
+  blockOffset: number,
+  disabled: Set<number>,
+  collection: vscode.DiagnosticCollection
+): void {
+  const key = getStaticPropName(prop.key, prop.computed);
+  if (key && paramProps?.[key]) {
+    const desc = extractFieldDesc(paramProps[key], 'This parameter is not supported or differs on Macle.');
+    warnOnNodeRange(
+      document,
+      blockOffset,
+      disabled,
+      collection,
+      prop.key,
+      `${apiName}.${key}: ${desc}`,
+      { kind: 'api', code: 'partial-api-field', name: apiName, doc }
+    );
+  }
+  if (
+    key !== 'success' ||
+    !returnProps ||
+    (prop.value.type !== 'FunctionExpression' && prop.value.type !== 'ArrowFunctionExpression')
+  ) {
+    return;
+  }
+  const fnPath = astPath.get(`arguments.0.properties.${index}.value`) as NodePath<
+    BabelTypes.FunctionExpression | BabelTypes.ArrowFunctionExpression
+  >;
+  warnOnResultAccess(prop.value.params[0], fnPath?.scope, returnProps, apiName, doc, document, blockOffset, disabled, collection);
+}
+
+function inspectPartialApiOptions(
+  astPath: NodePath<CallNode>,
+  optionsArg: BabelTypes.ObjectExpression,
+  rule: (typeof apis)[string],
+  apiName: string,
+  doc: string,
+  document: vscode.TextDocument,
+  blockOffset: number,
+  disabled: Set<number>,
+  collection: vscode.DiagnosticCollection
+): void {
+  const paramProps = getRulePropsMap(rule.body?.params);
+  const returnProps = getRulePropsMap(rule.body?.returnValue);
+
+  for (let i = 0; i < optionsArg.properties.length; i++) {
+    const prop = optionsArg.properties[i];
+    if (prop.type === 'ObjectProperty') {
+      inspectOptionProperty(astPath, prop, i, paramProps, returnProps, apiName, doc, document, blockOffset, disabled, collection);
+    } else if (prop.type === 'ObjectMethod' && returnProps && getStaticPropName(prop.key, prop.computed) === 'success') {
+      const fnPath = astPath.get(`arguments.0.properties.${i}`) as NodePath<BabelTypes.ObjectMethod>;
+      warnOnResultAccess(prop.params[0], fnPath?.scope, returnProps, apiName, doc, document, blockOffset, disabled, collection);
     }
   }
 }
@@ -216,19 +298,13 @@ function scanScript(
     const doc = rule.url?.target || rule.url?.original || '';
 
     if (rule.status === 2) {
-      const explanation =
-        typeof rule.body?.msg === 'string'
-          ? rule.body.msg
-          : typeof rule.desc === 'string'
-            ? rule.desc
-            : 'This API is not supported by Macle.';
       warnOnNodeRange(
         document,
         block.offset,
         disabled,
         collection,
         member.property,
-        `${apiName}: ${explanation}`,
+        `${apiName}: ${resolveUnsupportedApiExplanation(rule)}`,
         { kind: 'api', code: 'unsupported-api', name: apiName, doc }
       );
       return;
@@ -238,66 +314,17 @@ function scanScript(
 
     const optionsArg = args[0];
     if (optionsArg?.type !== 'ObjectExpression') return;
-
-    const paramProps = getRulePropsMap(rule.body?.params);
-    const returnProps = getRulePropsMap(rule.body?.returnValue);
-
-    for (const prop of optionsArg.properties) {
-      if (prop.type === 'ObjectProperty') {
-        const key = getStaticPropName(prop.key, prop.computed);
-        if (key && paramProps?.[key]) {
-          const desc = extractFieldDesc(paramProps[key], 'This parameter is not supported or differs on Macle.');
-          warnOnNodeRange(
-            document,
-            block.offset,
-            disabled,
-            collection,
-            prop.key,
-            `${apiName}.${key}: ${desc}`,
-            { kind: 'api', code: 'partial-api-field', name: apiName, doc }
-          );
-        }
-
-        if (
-          key === 'success' &&
-          returnProps &&
-          (prop.value.type === 'FunctionExpression' || prop.value.type === 'ArrowFunctionExpression')
-        ) {
-          const fnPath = astPath.get(`arguments.0.properties.${optionsArg.properties.indexOf(prop)}.value`) as NodePath<
-            BabelTypes.FunctionExpression | BabelTypes.ArrowFunctionExpression
-          >;
-          warnOnResultAccess(
-            prop.value.params[0],
-            fnPath?.scope,
-            returnProps,
-            apiName,
-            doc,
-            document,
-            block.offset,
-            disabled,
-            collection
-          );
-        }
-      } else if (prop.type === 'ObjectMethod') {
-        const key = getStaticPropName(prop.key, prop.computed);
-        if (key === 'success' && returnProps) {
-          const fnPath = astPath.get(`arguments.0.properties.${optionsArg.properties.indexOf(prop)}`) as NodePath<
-            BabelTypes.ObjectMethod
-          >;
-          warnOnResultAccess(
-            prop.params[0],
-            fnPath?.scope,
-            returnProps,
-            apiName,
-            doc,
-            document,
-            block.offset,
-            disabled,
-            collection
-          );
-        }
-      }
-    }
+    inspectPartialApiOptions(
+      astPath,
+      optionsArg,
+      rule,
+      apiName,
+      doc,
+      document,
+      block.offset,
+      disabled,
+      collection
+    );
   };
 
   const inspectVariable = (astPath: NodePath<BabelTypes.VariableDeclarator>): void => {
@@ -367,8 +394,7 @@ function templateRanges(text: string): Array<{ start: number; end: number }> {
         ranges.push({ start, end: index });
       }
     } else if (!/\/\s*>$/.test(tag)) {
-      if (stack.length === 0) stack.push(index + tag.length);
-      else stack.push(index + tag.length);
+      stack.push(index + tag.length);
     }
   }
   return ranges;
@@ -473,54 +499,72 @@ export function updateDiagnostics(
   if (document.languageId === 'vue') scanComponents(document, text, disabled, collection);
 }
 
+function resolveIfndefMarkers(
+  document: vscode.TextDocument,
+  offset: number
+): { openMarker: string; closeMarker: string } {
+  const section =
+    document.languageId === 'vue' ? vueSectionAt(document.getText(), offset) : undefined;
+  if (section === 'template') {
+    return { openMarker: '<!-- #ifndef MP-MACLE -->', closeMarker: '<!-- #endif -->' };
+  }
+  if (section === 'style') {
+    return { openMarker: '/* #ifndef MP-MACLE */', closeMarker: '/* #endif */' };
+  }
+  return { openMarker: '// #ifndef MP-MACLE', closeMarker: '// #endif' };
+}
+
+function buildDiagnosticActions(
+  document: vscode.TextDocument,
+  diagnostic: vscode.Diagnostic,
+  details: DiagnosticDetails
+): vscode.CodeAction[] {
+  const actions: vscode.CodeAction[] = [];
+
+  if (details.doc) {
+    const openDocs = new vscode.CodeAction(
+      `Open reference for ${details.name}`,
+      vscode.CodeActionKind.QuickFix
+    );
+    openDocs.command = {
+      command: 'vscode.open',
+      title: 'Open reference',
+      arguments: [vscode.Uri.parse(details.doc)],
+    };
+    openDocs.diagnostics = [diagnostic];
+    actions.push(openDocs);
+  }
+
+  const firstLine = document.lineAt(diagnostic.range.start.line);
+  const lastLine = document.lineAt(diagnostic.range.end.line);
+  const original = document.getText(new vscode.Range(firstLine.range.start, lastLine.range.end));
+  const indent = firstLine.text.match(/^\s*/)?.[0] ?? '';
+  const { openMarker, closeMarker } = resolveIfndefMarkers(
+    document,
+    document.offsetAt(diagnostic.range.start)
+  );
+  const wrap = new vscode.CodeAction('Wrap in #ifndef MP-MACLE', vscode.CodeActionKind.QuickFix);
+  wrap.diagnostics = [diagnostic];
+  wrap.isPreferred = true;
+  wrap.edit = new vscode.WorkspaceEdit();
+  wrap.edit.replace(
+    document.uri,
+    new vscode.Range(firstLine.range.start, lastLine.range.end),
+    `${indent}${openMarker}\n${original}\n${indent}${closeMarker}`
+  );
+  actions.push(wrap);
+  return actions;
+}
+
 export function codeActionProvider(): vscode.CodeActionProvider {
   return {
     provideCodeActions(document, _range, context) {
       const actions: vscode.CodeAction[] = [];
       for (const diagnostic of context.diagnostics) {
         const details = getDiagnosticDetails(diagnostic);
-        if (!details) continue;
-
-        const openDocs = new vscode.CodeAction(
-          `Open reference for ${details.name}`,
-          vscode.CodeActionKind.QuickFix
-        );
-        if (details.doc) {
-          openDocs.command = {
-            command: 'vscode.open',
-            title: 'Open reference',
-            arguments: [vscode.Uri.parse(details.doc)],
-          };
-          openDocs.diagnostics = [diagnostic];
-          actions.push(openDocs);
+        if (details) {
+          actions.push(...buildDiagnosticActions(document, diagnostic, details));
         }
-
-        const firstLine = document.lineAt(diagnostic.range.start.line);
-        const lastLine = document.lineAt(diagnostic.range.end.line);
-        const original = document.getText(
-          new vscode.Range(firstLine.range.start, lastLine.range.end)
-        );
-        const indent = firstLine.text.match(/^\s*/)?.[0] ?? '';
-        const section =
-          document.languageId === 'vue'
-            ? vueSectionAt(document.getText(), document.offsetAt(diagnostic.range.start))
-            : undefined;
-        const commentType = section === 'template' ? 'html' : section === 'style' ? 'css' : 'js';
-        const openMarker = commentType === 'html' ? '<!-- #ifndef MP-MACLE -->' : commentType === 'css' ? '/* #ifndef MP-MACLE */' : '// #ifndef MP-MACLE';
-        const closeMarker = commentType === 'html' ? '<!-- #endif -->' : commentType === 'css' ? '/* #endif */' : '// #endif';
-        const wrap = new vscode.CodeAction(
-          'Wrap in #ifndef MP-MACLE',
-          vscode.CodeActionKind.QuickFix
-        );
-        wrap.diagnostics = [diagnostic];
-        wrap.isPreferred = true;
-        wrap.edit = new vscode.WorkspaceEdit();
-        wrap.edit.replace(
-          document.uri,
-          new vscode.Range(firstLine.range.start, lastLine.range.end),
-          `${indent}${openMarker}\n${original}\n${indent}${closeMarker}`
-        );
-        actions.push(wrap);
       }
       return actions;
     },

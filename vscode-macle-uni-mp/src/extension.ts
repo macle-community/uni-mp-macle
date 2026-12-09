@@ -21,13 +21,11 @@ import {
   ensureUniMaclePluginInjected,
 } from './project';
 import {
-  ToolkitConfig,
   expandUserPath,
   getMacleTargetPaths,
   loadToolkitConfig,
   resetToolkitConfigCache,
   resolveMacleCompiler,
-  toolkitConfigPath,
 } from './compiler-cli';
 import { showWelcomePage } from './welcome';
 
@@ -96,6 +94,7 @@ function desktopSimulatorEnv(): NodeJS.ProcessEnv {
   delete env.ELECTRON_RUN_AS_NODE;
   if (env.DISPLAY || env.WAYLAND_DISPLAY) return env;
 
+  // eslint-disable-next-line sonarjs/publicly-writable-directories -- read-only lookup of X11 display socket
   const xSocket = lowestDisplaySocket('/tmp/.X11-unix', /^X\d+$/);
   if (!xSocket) return env;
   env.DISPLAY = `:${xSocket.slice(1)}`;
@@ -348,25 +347,10 @@ function downloadToolkitAttempt(
     const request = https.get(url, { headers }, (response) => {
       const status = response.statusCode ?? 0;
       if ([301, 302, 303, 307, 308].includes(status)) {
-        response.resume();
-        const location = response.headers.location;
-        if (!location) {
-          reject(new Error(`The toolkit server returned HTTP ${status} without a redirect URL.`));
-          return;
-        }
-        const redirectUrl = new URL(location, url);
-        if (redirectUrl.protocol !== 'https:') {
-          reject(new Error('The toolkit server redirected to a non-HTTPS URL.'));
-          return;
-        }
-        void downloadToolkitAttempt(redirectUrl, destination, progress, state, redirects + 1, token).then(
-          resolve,
-          reject
-        );
+        followDownloadRedirect(response, url, destination, progress, state, redirects, token).then(resolve, reject);
         return;
       }
 
-      // Server ignored the Range header and is restarting from scratch.
       if (status === 200 && resumeFrom > 0) {
         response.destroy();
         outputChannel.appendLine('Server does not support resume (HTTP 200 for range request); restarting download.');
@@ -376,7 +360,6 @@ function downloadToolkitAttempt(
         return;
       }
 
-      // Range beyond file size — the partial file is already complete.
       if (status === 416) {
         response.resume();
         fs.promises.stat(destination).then(
@@ -394,9 +377,10 @@ function downloadToolkitAttempt(
 
       const resuming = status === 206;
       const rangeTotal = Number(response.headers['content-length']);
-      const total = Number.isFinite(rangeTotal) && rangeTotal > 0
-        ? (resuming ? resumeFrom + rangeTotal : rangeTotal)
-        : undefined;
+      let total: number | undefined;
+      if (Number.isFinite(rangeTotal) && rangeTotal > 0) {
+        total = resuming ? resumeFrom + rangeTotal : rangeTotal;
+      }
 
       state.received = resuming ? resumeFrom : 0;
       state.reportedPercent = 0;
@@ -494,17 +478,46 @@ async function downloadToolkitFile(
   }
 }
 
+function followDownloadRedirect(
+  response: http.IncomingMessage,
+  url: URL,
+  destination: string,
+  progress: vscode.Progress<{ message?: string; increment?: number }>,
+  state: { received: number; reportedPercent: number },
+  redirects: number,
+  token?: vscode.CancellationToken
+): Promise<number | undefined> {
+  response.resume();
+  const location = response.headers.location;
+  if (!location) {
+    return Promise.reject(new Error(`The toolkit server returned HTTP ${response.statusCode ?? 0} without a redirect URL.`));
+  }
+  const redirectUrl = new URL(location, url);
+  if (redirectUrl.protocol !== 'https:') {
+    return Promise.reject(new Error('The toolkit server redirected to a non-HTTPS URL.'));
+  }
+  return downloadToolkitAttempt(redirectUrl, destination, progress, state, redirects + 1, token);
+}
+
 function extractZipWithSystemUnzip(source: string, destination: string): Promise<void> {
+  const unzipCmd = ['/usr/bin/unzip', '/bin/unzip'].find((candidate) => fs.existsSync(candidate));
+  if (!unzipCmd) {
+    return Promise.reject(new Error('System unzip binary was not found in /usr/bin or /bin.'));
+  }
   return new Promise((resolve, reject) => {
-    const child = spawn('unzip', ['-o', '-q', source, '-d', destination], {
+    const child = spawn(unzipCmd, ['-o', '-q', source, '-d', destination], {
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     let stderr = '';
     child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
     child.on('error', (error) => reject(new Error(`Failed to run unzip: ${String(error)}`)));
     child.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`unzip exited with code ${code}${stderr ? `: ${stderr.trim()}` : ''}`));
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      const detail = stderr ? `: ${stderr.trim()}` : '';
+      reject(new Error(`unzip exited with code ${code}${detail}`));
     });
   });
 }
@@ -518,6 +531,39 @@ function extractZipWithSystemUnzip(source: string, destination: string): Promise
  * whole archive into memory, so it is only used as a fallback for archives
  * the streaming extractors failed on.
  */
+async function writeLibarchiveEntry(
+  entry: { getPathname(): string; getFiletype(): string; readData(): Int8Array | null | undefined },
+  destinationRoot: string
+): Promise<'file' | 'dir' | 'skip'> {
+  const entryPath = entry.getPathname();
+  if (!entryPath || entryPath.includes('../')) {
+    outputChannel.appendLine(`Skipping unsafe archive entry: ${entryPath}`);
+    return 'skip';
+  }
+  const normalized = entryPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const target = path.resolve(destinationRoot, normalized);
+  if (target !== destinationRoot && !target.startsWith(destinationRoot + path.sep)) {
+    outputChannel.appendLine(`Skipping archive entry outside destination: ${entryPath}`);
+    return 'skip';
+  }
+
+  const filetype = entry.getFiletype();
+  if (filetype === 'Directory' || normalized.endsWith('/')) {
+    await fs.promises.mkdir(target, { recursive: true });
+    return 'dir';
+  }
+  if (filetype === 'SymbolicLink') {
+    outputChannel.appendLine(`Skipping symlink entry: ${entryPath}`);
+    return 'skip';
+  }
+
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
+  const chunk = entry.readData();
+  const buffer = chunk ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength) : Buffer.alloc(0);
+  await fs.promises.writeFile(target, buffer);
+  return 'file';
+}
+
 async function extractZipWithLibarchive(
   context: vscode.ExtensionContext,
   source: string,
@@ -558,46 +604,16 @@ async function extractZipWithLibarchive(
   let extractedDirs = 0;
   try {
     for (const entry of reader.entries()) {
-      const entryPath = entry.getPathname();
-      if (!entryPath || entryPath.includes('../')) {
-        outputChannel.appendLine(`Skipping unsafe archive entry: ${entryPath}`);
-        continue;
-      }
-      const normalized = entryPath.replace(/\\/g, '/').replace(/^\/+/, '');
-      const target = path.resolve(destinationRoot, normalized);
-      if (target !== destinationRoot && !target.startsWith(destinationRoot + path.sep)) {
-        outputChannel.appendLine(`Skipping archive entry outside destination: ${entryPath}`);
-        continue;
-      }
-
-      const filetype = entry.getFiletype();
-      if (filetype === 'Directory' || normalized.endsWith('/')) {
-        await fs.promises.mkdir(target, { recursive: true });
-        extractedDirs++;
-        continue;
-      }
-      if (filetype === 'SymbolicLink') {
-        // Refuse to create symlinks from untrusted archives.
-        outputChannel.appendLine(`Skipping symlink entry: ${entryPath}`);
-        continue;
-      }
-
-      await fs.promises.mkdir(path.dirname(target), { recursive: true });
-      const chunk = entry.readData();
-      if (!chunk) {
-        // Zero-size entry; make sure the file still exists on disk.
-        await fs.promises.writeFile(target, Buffer.alloc(0));
-        extractedFiles++;
-        continue;
-      }
-      await fs.promises.writeFile(target, Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-      extractedFiles++;
+      const outcome = await writeLibarchiveEntry(entry, destinationRoot);
+      if (outcome === 'file') extractedFiles++;
+      else if (outcome === 'dir') extractedDirs++;
     }
   } catch (error) {
     if (error instanceof Error && /memory access out of bounds|abort|RuntimeError/i.test(error.message)) {
       // A wasm abort usually means the data is not a recognizable archive at all.
       throw new Error(
-        `libarchive-wasm could not read ${archiveLabel}: the file does not appear to be a recognizable archive.`
+        `libarchive-wasm could not read ${archiveLabel}: the file does not appear to be a recognizable archive.`,
+        { cause: error }
       );
     }
     throw error;
@@ -721,7 +737,8 @@ async function extractZip(
     throw new Error(
       `Failed to extract ${path.basename(source)} (${sizeLabel}). ` +
       `extract-zip: ${String(extractZipError)}. libarchive-wasm: ${String(libarchiveError)}. unzip: ${String(unzipError)}. ` +
-      `The archive may be corrupted — delete the cached toolkit and download it again.`
+      `The archive may be corrupted — delete the cached toolkit and download it again.`,
+      { cause: unzipError }
     );
   }
 }
@@ -842,7 +859,7 @@ async function waitForExtensionVisible(extensionId: string, timeoutMs = 10000): 
  */
 async function installOfficialIdeExtension(
   context: vscode.ExtensionContext,
-  toolkitRoot: string,
+  _toolkitRoot: string,
   ideDirectory: string
 ): Promise<boolean> {
   const config = loadToolkitConfig(context);
@@ -924,6 +941,20 @@ async function installOfficialIdeExtension(
   return false;
 }
 
+function findNestedEntry(baseDir: string, entry: string): string | undefined {
+  if (!fs.existsSync(baseDir)) return undefined;
+  try {
+    for (const ent of fs.readdirSync(baseDir, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const nested = path.join(baseDir, ent.name, entry);
+      if (fs.existsSync(nested)) return nested;
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
 async function resolveWebSimulatorEntry(context: vscode.ExtensionContext): Promise<string | undefined> {
   const config = loadToolkitConfig(context);
   const storagePath = context.globalStorageUri.fsPath;
@@ -937,24 +968,11 @@ async function resolveWebSimulatorEntry(context: vscode.ExtensionContext): Promi
     path.join(storagePath, 'toolkit', config.toolkit.version, 'simulator', 'web', 'simulator-web-1.0.0', entry),
   ];
 
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
+  const direct = candidates.find((candidate) => fs.existsSync(candidate));
+  if (direct) return direct;
 
-  const baseDir = path.join(storagePath, folder);
-  if (fs.existsSync(baseDir)) {
-    try {
-      const entries = fs.readdirSync(baseDir, { withFileTypes: true });
-      for (const ent of entries) {
-        if (ent.isDirectory()) {
-          const nested = path.join(baseDir, ent.name, entry);
-          if (fs.existsSync(nested)) return nested;
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
+  const nested = findNestedEntry(path.join(storagePath, folder), entry);
+  if (nested) return nested;
 
   try {
     const localCli = require.resolve('@macle-community/simulator-web/src/cli.js');
@@ -1088,27 +1106,26 @@ interface ResolvedLinuxSimulator {
   webScript: string;
 }
 
-async function findLinuxDesktopSimulator(
-  context: vscode.ExtensionContext
-): Promise<{ dir: string; executable: string } | undefined> {
-  const config = loadToolkitConfig(context);
-  const macleConfig = vscode.workspace.getConfiguration('macle');
-  const simName = config.platforms?.linux?.executableName || 'macle-simulator';
-
-  // 1. User setting: macle.simulator.path
+function findCustomLinuxSimulator(
+  macleConfig: vscode.WorkspaceConfiguration,
+  simName: string
+): { dir: string; executable: string } | undefined {
   const customSimPath = macleConfig.get<string>('simulator.path')?.trim();
-  if (customSimPath) {
-    const expanded = expandUserPath(customSimPath);
-    if (fs.existsSync(expanded)) {
-      const dir = fs.statSync(expanded).isDirectory() ? expanded : path.dirname(expanded);
-      const exe = fs.statSync(expanded).isDirectory() ? path.join(expanded, simName) : expanded;
-      if (fs.existsSync(exe)) {
-        return { dir, executable: exe };
-      }
-    }
-  }
+  if (!customSimPath) return undefined;
+  const expanded = expandUserPath(customSimPath);
+  if (!fs.existsSync(expanded)) return undefined;
+  const isDir = fs.statSync(expanded).isDirectory();
+  const dir = isDir ? expanded : path.dirname(expanded);
+  const exe = isDir ? path.join(expanded, simName) : expanded;
+  return fs.existsSync(exe) ? { dir, executable: exe } : undefined;
+}
 
-  // 2. Local toolkits (setting, official extension, or default search paths)
+function findToolkitLinuxSimulator(
+  context: vscode.ExtensionContext,
+  config: ReturnType<typeof loadToolkitConfig>,
+  macleConfig: vscode.WorkspaceConfiguration,
+  simName: string
+): { dir: string; executable: string } | undefined {
   const officialExtPath = findOfficialExtensionPath(context);
   const localSetting = macleConfig.get<string>('toolkit.localPath')?.trim();
   const localState = context.globalState.get<string>('macle.toolkit.localPath');
@@ -1135,26 +1152,23 @@ async function findLinuxDesktopSimulator(
       path.join(tkRoot, 'simulator', simName),
     ];
     for (const cand of candidates) {
-      if (fs.existsSync(cand)) {
-        const binCand = path.join(path.dirname(cand), `${simName}-bin`);
-        if (fs.existsSync(binCand)) {
-          return { dir: path.dirname(cand), executable: cand };
-        }
+      if (fs.existsSync(cand) && fs.existsSync(path.join(path.dirname(cand), `${simName}-bin`))) {
+        return { dir: path.dirname(cand), executable: cand };
       }
     }
   }
+  return undefined;
+}
 
-  // 3. System PATH or ~/.local/bin/macle-simulator
+function findPathLinuxSimulator(simName: string): { dir: string; executable: string } | undefined {
   const userLocalExe = path.join(os.homedir(), '.local', 'bin', simName);
   if (fs.existsSync(userLocalExe)) {
     try {
       const real = fs.realpathSync(userLocalExe);
-      const binInReal = path.join(path.dirname(real), `${simName}-bin`);
-      if (fs.existsSync(binInReal)) {
+      if (fs.existsSync(path.join(path.dirname(real), `${simName}-bin`))) {
         return { dir: path.dirname(real), executable: userLocalExe };
       }
-      const scriptText = fs.readFileSync(userLocalExe, 'utf8');
-      if (scriptText.includes('macle-simulator')) {
+      if (fs.readFileSync(userLocalExe, 'utf8').includes('macle-simulator')) {
         return { dir: path.dirname(userLocalExe), executable: userLocalExe };
       }
     } catch {
@@ -1173,8 +1187,38 @@ async function findLinuxDesktopSimulator(
   } catch {
     // ignore
   }
-
   return undefined;
+}
+
+async function findLinuxDesktopSimulator(
+  context: vscode.ExtensionContext
+): Promise<{ dir: string; executable: string } | undefined> {
+  const config = loadToolkitConfig(context);
+  const macleConfig = vscode.workspace.getConfiguration('macle');
+  const simName = config.platforms?.linux?.executableName || 'macle-simulator';
+
+  return (
+    findCustomLinuxSimulator(macleConfig, simName) ??
+    findToolkitLinuxSimulator(context, config, macleConfig, simName) ??
+    findPathLinuxSimulator(simName)
+  );
+}
+
+function collectDownloadedLinuxDirs(baseDir: string): string[] {
+  const dirs = [
+    baseDir,
+    path.join(baseDir, 'simulator-linux-v-1.0.1'),
+    path.join(baseDir, 'simulator-linux-v-1.0.0'),
+  ];
+  if (!fs.existsSync(baseDir)) return dirs;
+  try {
+    for (const ent of fs.readdirSync(baseDir, { withFileTypes: true })) {
+      if (ent.isDirectory()) dirs.push(path.join(baseDir, ent.name));
+    }
+  } catch {
+    // ignore
+  }
+  return dirs;
 }
 
 async function resolveLinuxSimulatorEntry(
@@ -1187,64 +1231,38 @@ async function resolveLinuxSimulatorEntry(
   const webEntry = config.platforms?.linux?.webEntry || 'macle-web-simulator.js';
   const execName = config.platforms?.linux?.executableName || 'macle-simulator';
 
-  // Check desktop simulator
   const desktopSim = await findLinuxDesktopSimulator(context);
-
-  const baseDir = path.join(storagePath, folder);
-  const downloadedDirs: string[] = [
-    baseDir,
-    path.join(baseDir, 'simulator-linux-v-1.0.1'),
-    path.join(baseDir, 'simulator-linux-v-1.0.0'),
-  ];
-
-  if (fs.existsSync(baseDir)) {
-    try {
-      const entries = fs.readdirSync(baseDir, { withFileTypes: true });
-      for (const ent of entries) {
-        if (ent.isDirectory()) {
-          downloadedDirs.push(path.join(baseDir, ent.name));
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-
+  const downloadedDirs = collectDownloadedLinuxDirs(path.join(storagePath, folder));
   const toolkitDirs = [
     path.join(storagePath, 'toolkit', config.toolkit.version, 'simulator', 'linux'),
     path.join(storagePath, 'toolkit', config.toolkit.version, 'simulator', 'linux', 'simulator-linux-v-1.0.1'),
     path.join(storagePath, 'toolkit', config.toolkit.version, 'simulator', 'linux', 'simulator-linux-v-1.0.0'),
   ];
 
+  const desktopDirs = desktopSim ? [desktopSim.dir] : [];
   const candidateDirs = preferDownloaded
-    ? [...downloadedDirs, ...toolkitDirs, ...(desktopSim ? [desktopSim.dir] : [])]
-    : [...(desktopSim ? [desktopSim.dir] : []), ...downloadedDirs, ...toolkitDirs];
+    ? [...downloadedDirs, ...toolkitDirs, ...desktopDirs]
+    : [...desktopDirs, ...downloadedDirs, ...toolkitDirs];
 
   for (const dir of candidateDirs) {
     const webScript = path.join(dir, webEntry);
-    if (fs.existsSync(webScript)) {
-      const localExec = path.join(dir, execName);
-      const localHasBin = fs.existsSync(path.join(dir, 'macle-simulator-bin'));
-      const executable = localHasBin && fs.existsSync(localExec)
-        ? localExec
-        : desktopSim?.executable;
-      return {
-        dir: localHasBin ? dir : (desktopSim?.dir || dir),
-        webScript,
-        executable: executable && fs.existsSync(executable) ? executable : undefined,
-      };
-    }
-  }
-
-  if (desktopSim) {
+    if (!fs.existsSync(webScript)) continue;
+    const localExec = path.join(dir, execName);
+    const localHasBin = fs.existsSync(path.join(dir, 'macle-simulator-bin'));
+    const executable = localHasBin && fs.existsSync(localExec) ? localExec : desktopSim?.executable;
     return {
-      dir: desktopSim.dir,
-      webScript: path.join(desktopSim.dir, webEntry),
-      executable: desktopSim.executable,
+      dir: localHasBin ? dir : (desktopSim?.dir || dir),
+      webScript,
+      executable: executable && fs.existsSync(executable) ? executable : undefined,
     };
   }
 
-  return undefined;
+  if (!desktopSim) return undefined;
+  return {
+    dir: desktopSim.dir,
+    webScript: path.join(desktopSim.dir, webEntry),
+    executable: desktopSim.executable,
+  };
 }
 
 async function resolveLatestLinuxSimulatorArchive(
@@ -1373,7 +1391,7 @@ async function ensureLinuxSimulatorInstalled(
 
   if (resolved.executable) {
     try {
-      await fs.promises.chmod(resolved.executable, 0o755);
+      await fs.promises.chmod(resolved.executable, 0o700);
     } catch {
       // ignore
     }
@@ -1466,6 +1484,75 @@ function findOfficialExtensionPath(context: vscode.ExtensionContext): string | u
   return undefined;
 }
 
+function resolveOfficialPlatformTarget(
+  config: ReturnType<typeof loadToolkitConfig>,
+  platform: NodeJS.Platform
+): { platformFolder: string; expectedTargetExecutable: string } | undefined {
+  if (platform === 'darwin') {
+    return {
+      platformFolder: config.platforms.darwin.simulatorDirectory,
+      expectedTargetExecutable: path.join(
+        config.platforms.darwin.appName,
+        ...config.platforms.darwin.executableRelativePath
+      ),
+    };
+  }
+  if (platform === 'win32') {
+    return {
+      platformFolder: config.platforms.win32.simulatorDirectory,
+      expectedTargetExecutable: config.platforms.win32.executableName,
+    };
+  }
+  if (platform === 'linux') {
+    return {
+      platformFolder: config.platforms.linux?.simulatorDirectory || 'linux',
+      expectedTargetExecutable: config.platforms.linux?.executableName || 'macle-simulator',
+    };
+  }
+  return undefined;
+}
+
+async function copySimulatorToOfficialTarget(
+  platform: NodeJS.Platform,
+  sourcePath: string,
+  targetDir: string,
+  config: ReturnType<typeof loadToolkitConfig>
+): Promise<boolean> {
+  await fs.promises.mkdir(targetDir, { recursive: true });
+  if (platform === 'darwin') {
+    const appName = config.platforms.darwin.appName;
+    const sourceApp = sourcePath.endsWith(appName) ? sourcePath : path.join(sourcePath, appName);
+    if (!fs.existsSync(sourceApp)) return false;
+    const destinationApp = path.join(targetDir, appName);
+    await fs.promises.rm(destinationApp, { recursive: true, force: true });
+    await fs.promises.cp(sourceApp, destinationApp, { recursive: true });
+    await fs.promises.chmod(
+      path.join(destinationApp, ...config.platforms.darwin.executableRelativePath),
+      0o700
+    );
+    return true;
+  }
+
+  await fs.promises.cp(sourcePath, targetDir, { recursive: true, force: true });
+  if (platform !== 'linux') return true;
+
+  for (const binName of [
+    config.platforms.linux?.executableName || 'macle-simulator',
+    'macle-simulator-bin',
+    'chrome-sandbox',
+    'chrome_crashpad_handler',
+  ]) {
+    const binPath = path.join(targetDir, binName);
+    if (!fs.existsSync(binPath)) continue;
+    try {
+      await fs.promises.chmod(binPath, 0o700);
+    } catch {
+      // ignore
+    }
+  }
+  return true;
+}
+
 async function syncSimulatorToOfficialExtension(
   context: vscode.ExtensionContext,
   platform: NodeJS.Platform,
@@ -1476,28 +1563,12 @@ async function syncSimulatorToOfficialExtension(
   if (!officialExtPath) return false;
 
   const config = loadToolkitConfig(context);
+  const targetInfo = resolveOfficialPlatformTarget(config, platform);
+  if (!targetInfo) return false;
+
   const relDir = config.officialExtension.relativeSimulatorDirectory ?? ['src', 'utils', 'simulator'];
-
-  let platformFolder: string | undefined;
-  let expectedTargetExecutable: string | undefined;
-  if (platform === 'darwin') {
-    platformFolder = config.platforms.darwin.simulatorDirectory;
-    expectedTargetExecutable = path.join(
-      config.platforms.darwin.appName,
-      ...config.platforms.darwin.executableRelativePath
-    );
-  } else if (platform === 'win32') {
-    platformFolder = config.platforms.win32.simulatorDirectory;
-    expectedTargetExecutable = config.platforms.win32.executableName;
-  } else if (platform === 'linux') {
-    platformFolder = config.platforms.linux?.simulatorDirectory || 'linux';
-    expectedTargetExecutable = config.platforms.linux?.executableName || 'macle-simulator';
-  }
-
-  if (!platformFolder || !expectedTargetExecutable) return false;
-
-  const targetDir = path.join(officialExtPath, ...relDir, platformFolder);
-  const targetExecutablePath = path.join(targetDir, expectedTargetExecutable);
+  const targetDir = path.join(officialExtPath, ...relDir, targetInfo.platformFolder);
+  const targetExecutablePath = path.join(targetDir, targetInfo.expectedTargetExecutable);
   const sourceHasLinuxBin =
     platform === 'linux' && fs.existsSync(path.join(sourcePath, 'macle-simulator-bin'));
   const targetHasLinuxBin =
@@ -1508,40 +1579,8 @@ async function syncSimulatorToOfficialExtension(
   }
 
   try {
-    await fs.promises.mkdir(targetDir, { recursive: true });
-    if (platform === 'darwin') {
-      const appName = config.platforms.darwin.appName;
-      const sourceApp = sourcePath.endsWith(appName)
-        ? sourcePath
-        : path.join(sourcePath, appName);
-      if (!fs.existsSync(sourceApp)) return false;
-      const destinationApp = path.join(targetDir, appName);
-      await fs.promises.rm(destinationApp, { recursive: true, force: true });
-      await fs.promises.cp(sourceApp, destinationApp, { recursive: true });
-      await fs.promises.chmod(
-        path.join(destinationApp, ...config.platforms.darwin.executableRelativePath),
-        0o755
-      );
-    } else {
-      await fs.promises.cp(sourcePath, targetDir, { recursive: true, force: true });
-      if (platform === 'linux') {
-        for (const binName of [
-          config.platforms.linux?.executableName || 'macle-simulator',
-          'macle-simulator-bin',
-          'chrome-sandbox',
-          'chrome_crashpad_handler',
-        ]) {
-          const binPath = path.join(targetDir, binName);
-          if (fs.existsSync(binPath)) {
-            try {
-              await fs.promises.chmod(binPath, 0o755);
-            } catch {
-              // ignore
-            }
-          }
-        }
-      }
-    }
+    const copied = await copySimulatorToOfficialTarget(platform, sourcePath, targetDir, config);
+    if (!copied) return false;
     outputChannel.appendLine(
       `Automatically synced ${platform} simulator to official Macle extension at ${targetDir}`
     );
@@ -1554,6 +1593,49 @@ async function syncSimulatorToOfficialExtension(
   }
 }
 
+async function syncToolkitRootPlatformSimulator(
+  context: vscode.ExtensionContext,
+  config: ReturnType<typeof loadToolkitConfig>,
+  platform: 'darwin' | 'win32',
+  tkRoot: string
+): Promise<boolean> {
+  if (platform === 'darwin') {
+    const directApp = path.join(
+      tkRoot,
+      'simulator',
+      config.platforms.darwin.simulatorDirectory,
+      config.platforms.darwin.appName
+    );
+    if (fs.existsSync(directApp)) {
+      await syncSimulatorToOfficialExtension(context, 'darwin', directApp);
+      return true;
+    }
+    const foundApp = await findNamedEntry(tkRoot, config.platforms.darwin.appName, 'directory');
+    if (foundApp) {
+      await syncSimulatorToOfficialExtension(context, 'darwin', foundApp);
+      return true;
+    }
+    return false;
+  }
+
+  const directExe = path.join(
+    tkRoot,
+    'simulator',
+    config.platforms.win32.simulatorDirectory,
+    config.platforms.win32.executableName
+  );
+  if (fs.existsSync(directExe)) {
+    await syncSimulatorToOfficialExtension(context, 'win32', path.dirname(directExe));
+    return true;
+  }
+  const foundExe = await findNamedEntry(tkRoot, config.platforms.win32.executableName, 'file');
+  if (foundExe) {
+    await syncSimulatorToOfficialExtension(context, 'win32', path.dirname(foundExe));
+    return true;
+  }
+  return false;
+}
+
 async function autoSyncAvailableSimulators(context: vscode.ExtensionContext): Promise<void> {
   if (!findOfficialExtensionPath(context)) return;
 
@@ -1562,19 +1644,15 @@ async function autoSyncAvailableSimulators(context: vscode.ExtensionContext): Pr
 
   if (platform === 'linux') {
     const sim = await resolveLinuxSimulatorEntry(context);
-    if (sim) {
-      await syncSimulatorToOfficialExtension(context, 'linux', sim.dir);
-    }
+    if (sim) await syncSimulatorToOfficialExtension(context, 'linux', sim.dir);
     return;
   }
 
   if (platform !== 'darwin' && platform !== 'win32') return;
 
-  const platformConfig = platform === 'darwin' ? config.platforms.darwin : config.platforms.win32;
   const storageRoot = context.globalStorageUri.fsPath;
   const localSetting = vscode.workspace.getConfiguration('macle.toolkit').get<string>('localPath', '').trim();
   const localState = context.globalState.get<string>('macle.toolkit.localPath') || '';
-
   const candidateRoots = [
     localSetting ? expandUserPath(localSetting) : '',
     localState ? expandUserPath(localState) : '',
@@ -1585,42 +1663,13 @@ async function autoSyncAvailableSimulators(context: vscode.ExtensionContext): Pr
 
   for (const tkRoot of candidateRoots) {
     if (!fs.existsSync(tkRoot)) continue;
-    if (platform === 'darwin') {
-      const directApp = path.join(tkRoot, 'simulator', platformConfig.simulatorDirectory, config.platforms.darwin.appName);
-      if (fs.existsSync(directApp)) {
-        await syncSimulatorToOfficialExtension(context, 'darwin', directApp);
-        return;
-      }
-      const foundApp = await findNamedEntry(tkRoot, config.platforms.darwin.appName, 'directory');
-      if (foundApp) {
-        await syncSimulatorToOfficialExtension(context, 'darwin', foundApp);
-        return;
-      }
-    } else {
-      const directExe = path.join(tkRoot, 'simulator', platformConfig.simulatorDirectory, config.platforms.win32.executableName);
-      if (fs.existsSync(directExe)) {
-        await syncSimulatorToOfficialExtension(context, 'win32', path.dirname(directExe));
-        return;
-      }
-      const foundExe = await findNamedEntry(tkRoot, config.platforms.win32.executableName, 'file');
-      if (foundExe) {
-        await syncSimulatorToOfficialExtension(context, 'win32', path.dirname(foundExe));
-        return;
-      }
-    }
+    if (await syncToolkitRootPlatformSimulator(context, config, platform, tkRoot)) return;
   }
 }
 
-async function installPlatformSimulator(
-  context: vscode.ExtensionContext,
-  toolkitRoot: string,
-  simulatorDirectory: string
-): Promise<boolean> {
-  const config = loadToolkitConfig(context);
-
-  const platform = process.platform;
+async function installNonDesktopSimulator(context: vscode.ExtensionContext, platform: NodeJS.Platform): Promise<boolean> {
   if (platform === 'linux') {
-    outputChannel.appendLine(`Installing Linux Simulator (v-1.0.0)...`);
+    outputChannel.appendLine('Installing Linux Simulator (v-1.0.0)...');
     try {
       await ensureLinuxSimulatorInstalled(context);
       return true;
@@ -1630,89 +1679,88 @@ async function installPlatformSimulator(
       return true;
     }
   }
+  outputChannel.appendLine(`No official desktop simulator for ${platform}. Installing Macle Web Simulator as default...`);
+  try {
+    await ensureWebSimulatorInstalled(context);
+    return true;
+  } catch (err) {
+    outputChannel.appendLine(`Web Simulator setup failed: ${String(err)}`);
+    return false;
+  }
+}
+
+async function hasValidInstalledSimulator(
+  context: vscode.ExtensionContext,
+  platform: 'darwin' | 'win32',
+  officialSimulatorDirectory: string,
+  installMarker: string,
+  platformArchiveName: string,
+  expectedExecutable: string,
+  appName: string
+): Promise<boolean> {
+  try {
+    if ((await fs.promises.readFile(installMarker, 'utf8')) !== platformArchiveName) return false;
+    await fs.promises.access(expectedExecutable);
+    const syncSource = platform === 'darwin' ? path.join(officialSimulatorDirectory, appName) : officialSimulatorDirectory;
+    await syncSimulatorToOfficialExtension(context, platform, syncSource);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function installPlatformSimulator(
+  context: vscode.ExtensionContext,
+  toolkitRoot: string,
+  simulatorDirectory: string
+): Promise<boolean> {
+  const config = loadToolkitConfig(context);
+  const platform = process.platform;
   if (platform !== 'darwin' && platform !== 'win32') {
-    outputChannel.appendLine(
-      `No official desktop simulator for ${platform}. Installing Macle Web Simulator as default...`
-    );
-    try {
-      await ensureWebSimulatorInstalled(context);
-      return true;
-    } catch (err) {
-      outputChannel.appendLine(`Web Simulator setup failed: ${String(err)}`);
-      return false;
-    }
+    return installNonDesktopSimulator(context, platform);
   }
 
-  const platformConfig = platform === 'darwin'
-    ? config.platforms.darwin
-    : config.platforms.win32;
+  const platformConfig = platform === 'darwin' ? config.platforms.darwin : config.platforms.win32;
   const platformArchiveName = `${config.archives.platformPrefix}_${platformConfig.archiveLabel}${config.archives.platformSuffix}`;
   const platformArchive = await findNamedEntry(simulatorDirectory, platformArchiveName, 'file');
   if (!platformArchive) throw new Error(`The simulator package is missing ${platformArchiveName}.`);
 
-  const officialSimulatorDirectory = path.join(
-    toolkitRoot,
-    'simulator',
-    platformConfig.simulatorDirectory
-  );
+  const officialSimulatorDirectory = path.join(toolkitRoot, 'simulator', platformConfig.simulatorDirectory);
   const installMarker = path.join(officialSimulatorDirectory, '.macle-toolkit-version');
   const expectedExecutable =
     platform === 'darwin'
-      ? path.join(
-        officialSimulatorDirectory,
-        config.platforms.darwin.appName,
-        ...config.platforms.darwin.executableRelativePath
-      )
+      ? path.join(officialSimulatorDirectory, config.platforms.darwin.appName, ...config.platforms.darwin.executableRelativePath)
       : path.join(officialSimulatorDirectory, config.platforms.win32.executableName);
-  try {
-    if ((await fs.promises.readFile(installMarker, 'utf8')) === platformArchiveName) {
-      await fs.promises.access(expectedExecutable);
-      await syncSimulatorToOfficialExtension(
-        context,
-        platform,
-        platform === 'darwin'
-          ? path.join(officialSimulatorDirectory, config.platforms.darwin.appName)
-          : officialSimulatorDirectory
-      );
-      return true;
-    }
-  } catch {
-    // Install or repair the simulator when its marker or executable is missing.
-  }
+
+  const alreadyValid = await hasValidInstalledSimulator(
+    context,
+    platform,
+    officialSimulatorDirectory,
+    installMarker,
+    platformArchiveName,
+    expectedExecutable,
+    config.platforms.darwin.appName
+  );
+  if (alreadyValid) return true;
 
   const extractedPlatform = path.join(toolkitRoot, `simulator-${platform}-staging`);
   await fs.promises.rm(extractedPlatform, { recursive: true, force: true });
   await extractZip(context, platformArchive, extractedPlatform);
 
-  let simulatorSource: string;
-  if (platform === 'darwin') {
-    simulatorSource =
-      (await findNamedEntry(extractedPlatform, config.platforms.darwin.appName, 'directory')) ?? '';
-    if (!simulatorSource) throw new Error(`The Mac simulator archive does not contain ${config.platforms.darwin.appName}.`);
-    await fs.promises.access(
-      path.join(simulatorSource, ...config.platforms.darwin.executableRelativePath)
-    );
-  } else {
-    simulatorSource =
-      (await findNamedEntry(extractedPlatform, config.platforms.win32.executableName, 'file')) ?? '';
-    if (!simulatorSource) throw new Error(`The Windows simulator archive does not contain ${config.platforms.win32.executableName}.`);
-  }
-
   await fs.promises.mkdir(officialSimulatorDirectory, { recursive: true });
   if (platform === 'darwin') {
+    const simulatorSource = await findNamedEntry(extractedPlatform, config.platforms.darwin.appName, 'directory');
+    if (!simulatorSource) throw new Error(`The Mac simulator archive does not contain ${config.platforms.darwin.appName}.`);
+    await fs.promises.access(path.join(simulatorSource, ...config.platforms.darwin.executableRelativePath));
     const destinationApp = path.join(officialSimulatorDirectory, config.platforms.darwin.appName);
     await fs.promises.rm(destinationApp, { recursive: true, force: true });
     await fs.promises.cp(simulatorSource, destinationApp, { recursive: true });
-    await fs.promises.chmod(
-      path.join(destinationApp, ...config.platforms.darwin.executableRelativePath),
-      0o755
-    );
+    await fs.promises.chmod(path.join(destinationApp, ...config.platforms.darwin.executableRelativePath), 0o700);
     await syncSimulatorToOfficialExtension(context, 'darwin', destinationApp);
   } else {
-    await fs.promises.cp(path.dirname(simulatorSource), officialSimulatorDirectory, {
-      recursive: true,
-      force: true,
-    });
+    const simulatorSource = await findNamedEntry(extractedPlatform, config.platforms.win32.executableName, 'file');
+    if (!simulatorSource) throw new Error(`The Windows simulator archive does not contain ${config.platforms.win32.executableName}.`);
+    await fs.promises.cp(path.dirname(simulatorSource), officialSimulatorDirectory, { recursive: true, force: true });
     await syncSimulatorToOfficialExtension(context, 'win32', officialSimulatorDirectory);
   }
   await fs.promises.writeFile(installMarker, platformArchiveName);
@@ -1795,7 +1843,7 @@ async function prepareToolkit(
         } catch (error) {
           if (token.isCancellationRequested) {
             outputChannel.appendLine(`Download cancelled by user. Partial file kept for resume.`);
-            throw new Error('Download cancelled by user.');
+            throw new Error('Download cancelled by user.', { cause: error });
           }
           outputChannel.appendLine(`Download failed: ${String(error)}`);
           throw error;
@@ -1894,22 +1942,18 @@ function isMacleAppRoot(dir: string): boolean {
   );
 }
 
-function findMacleProjectRoot(startFilePath?: string): string | undefined {
-  const candidates: string[] = [];
-  if (startFilePath) candidates.push(startFilePath);
-  const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
-  if (activePath) candidates.push(activePath);
-
-  for (const item of candidates) {
-    let cur = fs.existsSync(item) && fs.statSync(item).isDirectory() ? item : path.dirname(item);
-    for (let i = 0; i < 8; i++) {
-      if (isMacleAppRoot(cur)) return cur;
-      const parent = path.dirname(cur);
-      if (parent === cur) break;
-      cur = parent;
-    }
+function findMacleRootUpwards(startItem: string): string | undefined {
+  let cur = fs.existsSync(startItem) && fs.statSync(startItem).isDirectory() ? startItem : path.dirname(startItem);
+  for (let i = 0; i < 8; i++) {
+    if (isMacleAppRoot(cur)) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
   }
+  return undefined;
+}
 
+function findMacleRootInWorkspace(): string | undefined {
   for (const folder of vscode.workspace.workspaceFolders ?? []) {
     const rootPath = folder.uri.fsPath;
     if (isMacleAppRoot(rootPath)) return rootPath;
@@ -1924,6 +1968,20 @@ function findMacleProjectRoot(startFilePath?: string): string | undefined {
     }
   }
   return undefined;
+}
+
+function findMacleProjectRoot(startFilePath?: string): string | undefined {
+  const candidates: string[] = [];
+  if (startFilePath) candidates.push(startFilePath);
+  const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
+  if (activePath) candidates.push(activePath);
+
+  for (const item of candidates) {
+    const found = findMacleRootUpwards(item);
+    if (found) return found;
+  }
+
+  return findMacleRootInWorkspace();
 }
 
 function projectRoot(): string | undefined {
@@ -1958,6 +2016,11 @@ async function outputSignature(outputDir: string): Promise<string> {
   return files.sort().join('\n');
 }
 
+function didBuildProcessStop(child: ChildProcess, didFailToSpawn: () => boolean): boolean {
+  if (didFailToSpawn() || child.signalCode !== null) return true;
+  return child.exitCode !== null && child.exitCode !== 0;
+}
+
 async function waitForOutputChange(
   outputDir: string,
   before: string,
@@ -1970,13 +2033,11 @@ async function waitForOutputChange(
   let stableSince = 0;
 
   while (Date.now() - started < timeoutMs) {
-    if (didFailToSpawn() || child.signalCode !== null) return false;
-    if (child.exitCode !== null && child.exitCode !== 0) return false;
+    if (didBuildProcessStop(child, didFailToSpawn)) return false;
     const current = await outputSignature(outputDir);
     if (current && current !== before) {
-      if (current === lastSignature) {
-        if (Date.now() - stableSince >= 2_000) return true;
-      } else {
+      if (current === lastSignature && Date.now() - stableSince >= 2_000) return true;
+      if (current !== lastSignature) {
         lastSignature = current;
         stableSince = Date.now();
       }
@@ -2008,7 +2069,7 @@ async function openDesktopSimulator(
       );
       if (fs.existsSync(appPath)) {
         outputChannel.appendLine(`Launching macOS Desktop Simulator: ${appPath}`);
-        spawn('open', ['-a', appPath, '--args', '-s', outputDir], {
+        spawn('/usr/bin/open', ['-a', appPath, '--args', '-s', outputDir], {
           detached: true,
           stdio: 'ignore',
         }).unref();
@@ -2425,57 +2486,44 @@ async function compileReleaseBuild(context: vscode.ExtensionContext): Promise<vo
   }
 }
 
-async function startBuild(
+function startTaroDevBuild(
+  preferredRoot: string,
   preview: boolean,
   context: vscode.ExtensionContext
-): Promise<void> {
-  const preferredRoot = projectRoot();
-  if (!preferredRoot) {
-    void vscode.window.showErrorMessage('Open a project folder before compiling for Macle.');
-    return;
-  }
-  if (buildProcess && buildProcess.exitCode === null) {
-    void vscode.window.showInformationMessage('A Macle development build is already running.');
-    return;
-  }
+): void {
+  const taroOut = outputDirectory(preferredRoot);
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  outputChannel.show(true);
+  outputChannel.appendLine(`Starting Taro Macle build in ${preferredRoot}`);
+  outputChannel.appendLine(`Output: ${taroOut}`);
 
-  const framework = detectProjectFramework(preferredRoot);
-  if (framework === 'pure-macle') {
-    await compilePureMacle(preferredRoot, preview, context);
-    return;
+  if (preview) {
+    startCompiledOutputWatcher(preferredRoot, taroOut, context, true);
   }
 
-  if (framework === 'taro-react') {
-    const taroOut = outputDirectory(preferredRoot);
-    const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    outputChannel.show(true);
-    outputChannel.appendLine(`Starting Taro Macle build in ${preferredRoot}`);
-    outputChannel.appendLine(`Output: ${taroOut}`);
+  const child = spawn(npmCmd, ['run', 'dev:macle'], {
+    cwd: preferredRoot,
+    env: { ...process.env, NODE_ENV: 'development' },
+    shell: process.platform === 'win32',
+  });
+  buildProcess = child;
+  child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+  child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+  child.on('error', (error) => {
+    if (buildProcess === child) buildProcess = undefined;
+    outputChannel.appendLine(`Could not start Taro build: ${error.message}`);
+    void vscode.window.showErrorMessage(`Could not start Taro build: ${error.message}`);
+  });
+  child.on('exit', (code) => {
+    outputChannel.appendLine(`Taro CLI exited with code ${code ?? 0}`);
+    if (buildProcess === child) buildProcess = undefined;
+  });
+}
 
-    if (preview) {
-      startCompiledOutputWatcher(preferredRoot, taroOut, context, true);
-    }
-
-    const child = spawn(npmCmd, ['run', 'dev:macle'], {
-      cwd: preferredRoot,
-      env: { ...process.env, NODE_ENV: 'development' },
-      shell: process.platform === 'win32',
-    });
-    buildProcess = child;
-    child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.on('error', (error) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`Could not start Taro build: ${error.message}`);
-      void vscode.window.showErrorMessage(`Could not start Taro build: ${error.message}`);
-    });
-    child.on('exit', (code) => {
-      outputChannel.appendLine(`Taro CLI exited with code ${code ?? 0}`);
-      if (buildProcess === child) buildProcess = undefined;
-    });
-    return;
-  }
-
+async function resolveUniAppProjectForBuild(
+  preferredRoot: string,
+  context: vscode.ExtensionContext
+): Promise<{ root: string; cli: NonNullable<ReturnType<typeof resolveUniCli>> } | undefined> {
   const workspaceRoots = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.fsPath) ?? [];
   const savedRoot = context.workspaceState.get<string>('macle.uniAppProjectRoot');
   const candidateRoots = [
@@ -2503,21 +2551,49 @@ async function startBuild(
     );
     project = selected?.candidate;
   }
-  if (!project) {
-    const expectedCommand = path.join(
-      preferredRoot,
-      'node_modules',
-      '.bin',
-      process.platform === 'win32' ? 'uni.cmd' : 'uni'
-    );
-    const choice = await vscode.window.showErrorMessage(
-      `No uni-app CLI was found for "${preferredRoot}". Open the uni-app application folder (not the plugin repository) and install its dependencies. Expected a local CLI at "${expectedCommand}" or @dcloudio/vite-plugin-uni in the app's dependency tree.`,
-      'Select uni-app Folder'
-    );
-    if (choice !== 'Select uni-app Folder') return;
-    project = await selectUniAppProject();
-    if (!project) return;
+  if (project) return project;
+
+  const expectedCommand = path.join(
+    preferredRoot,
+    'node_modules',
+    '.bin',
+    process.platform === 'win32' ? 'uni.cmd' : 'uni'
+  );
+  const choice = await vscode.window.showErrorMessage(
+    `No uni-app CLI was found for "${preferredRoot}". Open the uni-app application folder (not the plugin repository) and install its dependencies. Expected a local CLI at "${expectedCommand}" or @dcloudio/vite-plugin-uni in the app's dependency tree.`,
+    'Select uni-app Folder'
+  );
+  if (choice !== 'Select uni-app Folder') return undefined;
+  return selectUniAppProject();
+}
+
+async function startBuild(
+  preview: boolean,
+  context: vscode.ExtensionContext
+): Promise<void> {
+  const preferredRoot = projectRoot();
+  if (!preferredRoot) {
+    void vscode.window.showErrorMessage('Open a project folder before compiling for Macle.');
+    return;
   }
+  if (buildProcess && buildProcess.exitCode === null) {
+    void vscode.window.showInformationMessage('A Macle development build is already running.');
+    return;
+  }
+
+  const framework = detectProjectFramework(preferredRoot);
+  if (framework === 'pure-macle') {
+    await compilePureMacle(preferredRoot, preview, context);
+    return;
+  }
+
+  if (framework === 'taro-react') {
+    startTaroDevBuild(preferredRoot, preview, context);
+    return;
+  }
+
+  const project = await resolveUniAppProjectForBuild(preferredRoot, context);
+  if (!project) return;
   const { root, cli } = project;
   await context.workspaceState.update('macle.uniAppProjectRoot', root);
   const configPath = configureProject(root);
@@ -2588,6 +2664,19 @@ async function startBuild(
   startCompiledOutputWatcher(root, outputDir, context, false);
 }
 
+function collectMauiDistFromBase(base: string, uiFolder: string, candidates: string[]): void {
+  candidates.push(path.join(base, uiFolder, 'dist'), path.join(base, 'dist'));
+  try {
+    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+      if (entry.isDirectory() && /devsuite_ui/i.test(entry.name)) {
+        candidates.push(path.join(base, entry.name, 'dist'));
+      }
+    }
+  } catch {
+    // ignore unreadable localPath
+  }
+}
+
 function resolveToolkitMauiDist(context: vscode.ExtensionContext): string | undefined {
   const config = loadToolkitConfig(context);
   const candidates: string[] = [];
@@ -2598,19 +2687,7 @@ function resolveToolkitMauiDist(context: vscode.ExtensionContext): string | unde
     .trim();
   const savedLocalPath = context.globalState.get<string>('macle.toolkit.localPath')?.trim();
   for (const rawBase of [configuredLocalPath, savedLocalPath]) {
-    if (!rawBase) continue;
-    const base = expandUserPath(rawBase);
-    candidates.push(path.join(base, config.toolkit.uiFolder, 'dist'));
-    candidates.push(path.join(base, 'dist'));
-    try {
-      for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-        if (entry.isDirectory() && /devsuite_ui/i.test(entry.name)) {
-          candidates.push(path.join(base, entry.name, 'dist'));
-        }
-      }
-    } catch {
-      // ignore unreadable localPath
-    }
+    if (rawBase) collectMauiDistFromBase(expandUserPath(rawBase), config.toolkit.uiFolder, candidates);
   }
 
   const storageToolkitRoot = path.join(

@@ -61,6 +61,26 @@ function isWithin(root: string, target: string): boolean {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
+function collectSubPackagePages(
+  subPackages: unknown,
+  kind: 'uni-app' | 'pure-macle'
+): PageReference[] {
+  if (!Array.isArray(subPackages)) return [];
+  const result: PageReference[] = [];
+  for (const subPackage of subPackages) {
+    if (!isRecord(subPackage) || !Array.isArray(subPackage.pages)) continue;
+    const packageRoot = typeof subPackage.root === 'string' ? subPackage.root : '';
+    for (const entry of subPackage.pages) {
+      if (kind === 'pure-macle' && typeof entry === 'string') {
+        result.push({ entry: { path: entry }, sourcePath: path.posix.join(packageRoot, entry) });
+      } else if (isRecord(entry) && typeof entry.path === 'string') {
+        result.push({ entry: entry as PageEntry, sourcePath: path.posix.join(packageRoot, entry.path) });
+      }
+    }
+  }
+  return result;
+}
+
 function pageEntries(configuration: PagesConfiguration, kind: 'uni-app' | 'pure-macle'): PageReference[] {
   const result: PageReference[] = [];
   if (Array.isArray(configuration.pages)) {
@@ -72,27 +92,7 @@ function pageEntries(configuration: PagesConfiguration, kind: 'uni-app' | 'pure-
       }
     }
   }
-  const subPackages = configuration.subPackages;
-  if (Array.isArray(subPackages)) {
-    for (const subPackage of subPackages) {
-      if (!isRecord(subPackage) || !Array.isArray(subPackage.pages)) continue;
-      const packageRoot = typeof subPackage.root === 'string' ? subPackage.root : '';
-      for (const entry of subPackage.pages) {
-        if (kind === 'pure-macle' && typeof entry === 'string') {
-          result.push({
-            entry: { path: entry },
-            sourcePath: path.posix.join(packageRoot, entry),
-          });
-        } else if (isRecord(entry) && typeof entry.path === 'string') {
-          result.push({
-            entry: entry as PageEntry,
-            sourcePath: path.posix.join(packageRoot, entry.path),
-          });
-        }
-      }
-    }
-  }
-  return result;
+  return [...result, ...collectSubPackagePages(configuration.subPackages, kind)];
 }
 
 function referencedMauiTags(source: string, isRawMarkup = false): Set<string> {
@@ -144,15 +144,14 @@ function componentEntryFile(distDirectory: string, entryPath: string): string | 
   return undefined;
 }
 
-export function createMauiLibraryPlan(
+function validateLibraryDirectories(
   projectRoot: string,
   selectedLibraryDirectory: string,
   targetFolder: string
-): MauiLibraryPlan {
+): { selectedDist: string; outputDirectory: string } {
   const selected = path.resolve(selectedLibraryDirectory);
-  const selectedDist = path.basename(selected).toLowerCase() === 'dist'
-    ? selected
-    : path.join(selected, 'dist');
+  const selectedDist =
+    path.basename(selected).toLowerCase() === 'dist' ? selected : path.join(selected, 'dist');
   if (
     !fs.existsSync(selectedDist) ||
     fs.lstatSync(selectedDist).isSymbolicLink() ||
@@ -170,6 +169,95 @@ export function createMauiLibraryPlan(
     throw new Error('The MAUI target folder must be a non-empty relative path inside the project.');
   }
 
+  const outputDirectory = path.resolve(projectRoot, normalizedTarget);
+  if (outputDirectory === path.resolve(projectRoot) || !isWithin(projectRoot, outputDirectory)) {
+    throw new Error('The MAUI target folder must be inside the project.');
+  }
+  if (isWithin(selectedDist, outputDirectory) || isWithin(outputDirectory, selectedDist)) {
+    throw new Error('The selected library dist and target folder must not overlap.');
+  }
+  return { selectedDist, outputDirectory };
+}
+
+function resolvePageSourceFile(
+  projectRoot: string,
+  configRoot: string,
+  sourcePath: string,
+  kind: 'uni-app' | 'pure-macle'
+): string | undefined {
+  const pageSourcePath =
+    kind === 'pure-macle'
+      ? ['.maml', '.wxml']
+          .map((ext) => path.resolve(configRoot, `${sourcePath}${ext}`))
+          .find((candidate) => isWithin(projectRoot, candidate) && fs.existsSync(candidate))
+      : path.resolve(configRoot, `${sourcePath}.vue`);
+  if (!pageSourcePath || !isWithin(projectRoot, pageSourcePath) || !fs.existsSync(pageSourcePath)) {
+    return undefined;
+  }
+  return pageSourcePath;
+}
+
+function resolveCachedEntryPath(
+  selectedDist: string,
+  tag: string,
+  entryPaths: Map<string, string>
+): string | undefined {
+  let entryPath = entryPaths.get(tag);
+  if (!entryPath) {
+    entryPath = componentEntryPath(selectedDist, tag);
+    if (entryPath) entryPaths.set(tag, entryPath);
+  }
+  return entryPath;
+}
+
+function collectRegistrationsForTags(
+  usedTags: Set<string>,
+  selectedDist: string,
+  outputDirectory: string,
+  projectRoot: string,
+  entryPaths: Map<string, string>,
+  missingEntries: Set<string>
+): Record<string, string> {
+  const registrations: Record<string, string> = {};
+  for (const tag of usedTags) {
+    if (!MACLE_UI_LIBRARY_COMPONENTS.includes(tag)) {
+      missingEntries.add(tag);
+      continue;
+    }
+    const entryPath = resolveCachedEntryPath(selectedDist, tag, entryPaths);
+    const sourceEntryFile = entryPath ? componentEntryFile(selectedDist, entryPath) : undefined;
+    if (!entryPath || !sourceEntryFile) {
+      missingEntries.add(tag);
+      continue;
+    }
+    const targetEntryFile = path.resolve(outputDirectory, path.relative(selectedDist, sourceEntryFile));
+    if (
+      fs.existsSync(targetEntryFile) &&
+      (!fs.lstatSync(targetEntryFile).isFile() ||
+        !fs.readFileSync(sourceEntryFile).equals(fs.readFileSync(targetEntryFile)))
+    ) {
+      missingEntries.add(tag);
+      continue;
+    }
+    registrations[tag] = `/${path.posix.join(
+      path.relative(projectRoot, outputDirectory).split(path.sep).join('/'),
+      entryPath
+    )}`;
+  }
+  return registrations;
+}
+
+export function createMauiLibraryPlan(
+  projectRoot: string,
+  selectedLibraryDirectory: string,
+  targetFolder: string
+): MauiLibraryPlan {
+  const { selectedDist, outputDirectory } = validateLibraryDirectories(
+    projectRoot,
+    selectedLibraryDirectory,
+    targetFolder
+  );
+
   const projectConfig = resolveProjectConfig(projectRoot);
   if (!projectConfig) {
     throw new Error('Could not find pages.json (uni-app) or app.json (Pure Macle) in the project.');
@@ -179,29 +267,14 @@ export function createMauiLibraryPlan(
   if (!isRecord(configuration)) throw new Error(`${path.basename(pagesJsonPath)} must contain a JSON object.`);
   const pagesConfiguration = configuration as PagesConfiguration;
   const configRoot = path.dirname(pagesJsonPath);
-  const outputDirectory = path.resolve(projectRoot, normalizedTarget);
-  if (
-    outputDirectory === path.resolve(projectRoot) ||
-    !isWithin(projectRoot, outputDirectory)
-  ) {
-    throw new Error('The MAUI target folder must be inside the project.');
-  }
-  if (isWithin(selectedDist, outputDirectory) || isWithin(outputDirectory, selectedDist)) {
-    throw new Error('The selected library dist and target folder must not overlap.');
-  }
 
   const entryPaths = new Map<string, string>();
   const missingEntries = new Set<string>();
   const updates: PageUpdate[] = [];
 
   for (const page of pageEntries(pagesConfiguration, projectConfig.kind)) {
-    const pageSourcePath =
-      projectConfig.kind === 'pure-macle'
-        ? ['.maml', '.wxml']
-            .map((ext) => path.resolve(configRoot, `${page.sourcePath}${ext}`))
-            .find((candidate) => isWithin(projectRoot, candidate) && fs.existsSync(candidate))
-        : path.resolve(configRoot, `${page.sourcePath}.vue`);
-    if (!pageSourcePath || !isWithin(projectRoot, pageSourcePath) || !fs.existsSync(pageSourcePath)) continue;
+    const pageSourcePath = resolvePageSourceFile(projectRoot, configRoot, page.sourcePath, projectConfig.kind);
+    if (!pageSourcePath) continue;
 
     const usedTags = referencedMauiTags(
       fs.readFileSync(pageSourcePath, 'utf8'),
@@ -209,40 +282,14 @@ export function createMauiLibraryPlan(
     );
     if (usedTags.size === 0) continue;
 
-    const registrations: Record<string, string> = {};
-    for (const tag of usedTags) {
-      if (!MACLE_UI_LIBRARY_COMPONENTS.includes(tag)) {
-        missingEntries.add(tag);
-        continue;
-      }
-      let entryPath = entryPaths.get(tag);
-      if (!entryPath) {
-        entryPath = componentEntryPath(selectedDist, tag);
-        if (entryPath) entryPaths.set(tag, entryPath);
-      }
-      if (!entryPath) {
-        missingEntries.add(tag);
-        continue;
-      }
-      const sourceEntryFile = componentEntryFile(selectedDist, entryPath);
-      if (!sourceEntryFile) {
-        missingEntries.add(tag);
-        continue;
-      }
-      const targetEntryFile = path.resolve(outputDirectory, path.relative(selectedDist, sourceEntryFile));
-      if (
-        fs.existsSync(targetEntryFile) &&
-        (!fs.lstatSync(targetEntryFile).isFile() ||
-          !fs.readFileSync(sourceEntryFile).equals(fs.readFileSync(targetEntryFile)))
-      ) {
-        missingEntries.add(tag);
-        continue;
-      }
-      registrations[tag] = `/${path.posix.join(
-        path.relative(projectRoot, outputDirectory).split(path.sep).join('/'),
-        entryPath
-      )}`;
-    }
+    const registrations = collectRegistrationsForTags(
+      usedTags,
+      selectedDist,
+      outputDirectory,
+      projectRoot,
+      entryPaths,
+      missingEntries
+    );
 
     if (Object.keys(registrations).length > 0) {
       updates.push({ sourcePath: page.sourcePath, components: registrations });
@@ -326,6 +373,85 @@ function writeJsonAtomically(filePath: string, value: unknown): void {
   }
 }
 
+function mergeUsingComponents(
+  usingComponents: Record<string, unknown>,
+  components: Record<string, string>,
+  registrationConflicts: Set<string>
+): boolean {
+  let changed = false;
+  for (const [name, componentPath] of Object.entries(components)) {
+    if (usingComponents[name] === undefined) {
+      usingComponents[name] = componentPath;
+      changed = true;
+    } else if (usingComponents[name] !== componentPath) {
+      registrationConflicts.add(name);
+    }
+  }
+  return changed;
+}
+
+function applyPureMacleMauiUpdates(
+  plan: MauiLibraryPlan,
+  projectRoot: string,
+  registrationConflicts: Set<string>
+): void {
+  const configRoot = path.dirname(plan.pagesJsonPath);
+  for (const update of plan.updates) {
+    const pageJsonPath = path.resolve(configRoot, `${update.sourcePath}.json`);
+    if (!isWithin(projectRoot, pageJsonPath)) continue;
+    let pageJson: Record<string, unknown> = {};
+    if (fs.existsSync(pageJsonPath)) {
+      const parsed: unknown = JSON.parse(fs.readFileSync(pageJsonPath, 'utf8'));
+      if (!isRecord(parsed)) {
+        throw new Error(`${path.relative(projectRoot, pageJsonPath)} must contain a JSON object.`);
+      }
+      pageJson = parsed;
+    }
+    const usingComponents = isRecord(pageJson.usingComponents) ? pageJson.usingComponents : {};
+    if (mergeUsingComponents(usingComponents, update.components, registrationConflicts)) {
+      pageJson.usingComponents = usingComponents;
+      ensureDirectory(projectRoot, path.dirname(pageJsonPath));
+      writeJsonAtomically(pageJsonPath, pageJson);
+    }
+  }
+}
+
+function applyUniAppPageStyleUpdate(
+  entry: PageEntry,
+  update: PageUpdate,
+  registrationConflicts: Set<string>
+): boolean {
+  const style = isRecord(entry.style) ? entry.style : {};
+  const usingComponents = isRecord(style.usingComponents) ? style.usingComponents : {};
+  let changed = mergeUsingComponents(usingComponents, update.components, registrationConflicts);
+  if (Object.keys(usingComponents).length > 0) {
+    if (style.usingComponents !== usingComponents || entry.style !== style) {
+      changed = true;
+    }
+    style.usingComponents = usingComponents;
+    entry.style = style;
+  }
+  return changed;
+}
+
+function applyUniAppMauiUpdates(
+  plan: MauiLibraryPlan,
+  registrationConflicts: Set<string>
+): void {
+  const configuration: unknown = JSON.parse(fs.readFileSync(plan.pagesJsonPath, 'utf8'));
+  if (!isRecord(configuration)) throw new Error('pages.json changed and is no longer a JSON object.');
+
+  const updatesByPath = new Map(plan.updates.map((update) => [update.sourcePath, update]));
+  let configurationChanged = false;
+  for (const page of pageEntries(configuration as PagesConfiguration, plan.kind)) {
+    const update = updatesByPath.get(page.sourcePath);
+    if (update && applyUniAppPageStyleUpdate(page.entry, update, registrationConflicts)) {
+      configurationChanged = true;
+    }
+  }
+  if (configurationChanged) writeJsonAtomically(plan.pagesJsonPath, configuration);
+}
+
 export function installMauiLibrary(
   projectRoot: string,
   selectedLibraryDirectory: string,
@@ -336,74 +462,14 @@ export function installMauiLibrary(
   const sourceDist =
     path.basename(selected).toLowerCase() === 'dist' ? selected : path.join(selected, 'dist');
   const copied = copyMissingFiles(sourceDist, plan.outputDirectory, projectRoot);
-
   const registrationConflicts = new Set<string>();
+
   if (plan.kind === 'pure-macle') {
-    const configRoot = path.dirname(plan.pagesJsonPath);
-    for (const update of plan.updates) {
-      const pageJsonPath = path.resolve(configRoot, `${update.sourcePath}.json`);
-      if (!isWithin(projectRoot, pageJsonPath)) continue;
-      let pageJson: Record<string, unknown> = {};
-      if (fs.existsSync(pageJsonPath)) {
-        const parsed: unknown = JSON.parse(fs.readFileSync(pageJsonPath, 'utf8'));
-        if (!isRecord(parsed)) {
-          throw new Error(`${path.relative(projectRoot, pageJsonPath)} must contain a JSON object.`);
-        }
-        pageJson = parsed;
-      }
-      const usingComponents = isRecord(pageJson.usingComponents) ? pageJson.usingComponents : {};
-      let changed = false;
-      for (const [name, componentPath] of Object.entries(update.components)) {
-        if (usingComponents[name] === undefined) {
-          usingComponents[name] = componentPath;
-          changed = true;
-        } else if (usingComponents[name] !== componentPath) {
-          registrationConflicts.add(name);
-        }
-      }
-      if (changed) {
-        pageJson.usingComponents = usingComponents;
-        ensureDirectory(projectRoot, path.dirname(pageJsonPath));
-        writeJsonAtomically(pageJsonPath, pageJson);
-      }
-    }
-    return {
-      ...copied,
-      configuredPages: plan.updates.length,
-      missingEntries: plan.missingEntries,
-      registrationConflicts: [...registrationConflicts].sort(),
-    };
+    applyPureMacleMauiUpdates(plan, projectRoot, registrationConflicts);
+  } else {
+    applyUniAppMauiUpdates(plan, registrationConflicts);
   }
 
-  const configuration: unknown = JSON.parse(fs.readFileSync(plan.pagesJsonPath, 'utf8'));
-  if (!isRecord(configuration)) throw new Error('pages.json changed and is no longer a JSON object.');
-
-  const updatesByPath = new Map(plan.updates.map((update) => [update.sourcePath, update]));
-  let configurationChanged = false;
-  for (const page of pageEntries(configuration as PagesConfiguration, plan.kind)) {
-    const update = updatesByPath.get(page.sourcePath);
-    if (!update) continue;
-    const entry = page.entry;
-    const style = isRecord(entry.style) ? entry.style : {};
-    const usingComponents = isRecord(style.usingComponents) ? style.usingComponents : {};
-    for (const [name, componentPath] of Object.entries(update.components)) {
-      if (usingComponents[name] === undefined) {
-        usingComponents[name] = componentPath;
-        configurationChanged = true;
-      } else if (usingComponents[name] !== componentPath) {
-        registrationConflicts.add(name);
-      }
-    }
-    if (Object.keys(usingComponents).length > 0) {
-      if (style.usingComponents !== usingComponents || entry.style !== style) {
-        configurationChanged = true;
-      }
-      style.usingComponents = usingComponents;
-      entry.style = style;
-    }
-  }
-
-  if (configurationChanged) writeJsonAtomically(plan.pagesJsonPath, configuration);
   return {
     ...copied,
     configuredPages: plan.updates.length,

@@ -1,7 +1,7 @@
-import fs = require('fs');
-import path = require('path');
-import fsExtra = require('@macle/fs-extra');
-import open = require('@macle/open');
+import * as fs from 'fs';
+import * as path from 'path';
+import * as fsExtra from '@macle/fs-extra';
+import open from '@macle/open';
 import { Parser } from 'htmlparser2';
 import { getMacleComponentDocUrl } from './component-docs';
 import type { CalledApis, Rule, RuleSet, TransformRecord } from './types';
@@ -92,36 +92,7 @@ class MacleReporter {
     const parser = new Parser(
       {
         onopentag: (tagName, attrs) => {
-          const rule = compRules[tagName];
-          if (!rule) return;
-
-          const compEntry: ReportComponent = {
-            name: tagName,
-            attrs: [],
-            doc: getMacleComponentDocUrl(tagName),
-          };
-
-          if (rule.status === 2) {
-            result.status = 3;
-            compEntry.attrs = ['不支持此组件'];
-          } else {
-            const propRules = rule.props || {};
-            for (const attrKey of Object.keys(attrs)) {
-              if (propRules[attrKey]?.status === 2) {
-                if (result.status !== 3) result.status = 2;
-                compEntry.attrs.push(attrKey);
-              }
-            }
-          }
-
-          if (compEntry.attrs.length > 0) {
-            const existing = result.components.find((component) => component.name === tagName);
-            if (existing) {
-              existing.attrs = [...new Set([...existing.attrs, ...compEntry.attrs])];
-            } else {
-              result.components.push(compEntry);
-            }
-          }
+          this.evaluateComponentTag(tagName, attrs, compRules[tagName], result);
         },
       },
       { decodeEntities: false, xmlMode: true }
@@ -130,6 +101,41 @@ class MacleReporter {
     parser.write(rawCode);
     parser.end();
     this.transforms[fileName] = result;
+  }
+
+  private evaluateComponentTag(
+    tagName: string,
+    attrs: Record<string, string>,
+    rule: Rule | undefined,
+    result: TemplateTransform
+  ): void {
+    if (!rule) return;
+
+    const compEntry: ReportComponent = {
+      name: tagName,
+      attrs: [],
+      doc: getMacleComponentDocUrl(tagName),
+    };
+
+    if (rule.status === 2) {
+      result.status = 3;
+      compEntry.attrs = ['不支持此组件'];
+    } else {
+      const propRules = rule.props || {};
+      for (const attrKey of Object.keys(attrs)) {
+        if (propRules[attrKey]?.status !== 2) continue;
+        if (result.status !== 3) result.status = 2;
+        compEntry.attrs.push(attrKey);
+      }
+    }
+
+    if (compEntry.attrs.length === 0) return;
+    const existing = result.components.find((component) => component.name === tagName);
+    if (existing) {
+      existing.attrs = [...new Set([...existing.attrs, ...compEntry.attrs])];
+    } else {
+      result.components.push(compEntry);
+    }
   }
 
   recordScript(fileName: string, calledApis: CalledApis = {}): void {
@@ -145,50 +151,63 @@ class MacleReporter {
         this.apisLineMap[fileName][apiName] = callInfo.lines;
       }
 
-      const rule = apiRules[apiName];
-      const entry: ReportComponent = { name: `wx.${apiName}`, attrs: [], doc: getRuleDoc(rule) };
-
-      if (!rule || rule.status === 2) {
-        result.status = 3;
-        entry.attrs = ['不支持'];
-        result.components.push(entry);
-        continue;
-      }
-
-      if (rule.status === 1 && rule.body) {
-        const { body } = rule;
-        if (body.type === 1) {
-          entry.attrs.push(`命名差异: wx.${apiName} => ma.${body.value}`);
-        }
-
-        const paramRules = body.params?.props || {};
-        const unsupportedProps: string[] = [];
-        const diffProps: string[] = [];
-
-        for (const [propKey, propRule] of Object.entries(paramRules)) {
-          const wasUsed = !callInfo.props || callInfo.props.includes(propKey);
-          if (!wasUsed) continue;
-
-          if (propRule.type === 0) unsupportedProps.push(propKey);
-          else if (propRule.type === 4) diffProps.push(`${propKey}的默认值`);
-          else if (propRule.type !== 7 && propRule.type !== 1) diffProps.push(propKey);
-        }
-
-        if (unsupportedProps.length > 0) {
-          entry.attrs.push(`不支持参数${unsupportedProps.join('、')}`);
-        }
-        if (diffProps.length > 0) {
-          entry.attrs.push(`参数${diffProps.join('、')} 存在差异`);
-        }
-
-        if (entry.attrs.length > 0) {
-          result.components.push(entry);
-          if (result.status !== 3) result.status = 2;
-        }
-      }
+      this.evaluateApiCall(apiName, callInfo, apiRules[apiName], result);
     }
 
     this.transforms[fileName] = result;
+  }
+
+  private evaluateApiCall(
+    apiName: string,
+    callInfo: CalledApis[string],
+    rule: Rule | undefined,
+    result: ScriptTransform
+  ): void {
+    const entry: ReportComponent = { name: `wx.${apiName}`, attrs: [], doc: getRuleDoc(rule) };
+
+    if (!rule || rule.status === 2) {
+      result.status = 3;
+      entry.attrs = ['不支持'];
+      result.components.push(entry);
+      return;
+    }
+
+    if (rule.status !== 1 || !rule.body) return;
+
+    const { body } = rule;
+    if (body.type === 1) {
+      entry.attrs.push(`命名差异: wx.${apiName} => ma.${body.value}`);
+    }
+
+    const { unsupportedProps, diffProps } = this.collectApiParamIssues(body.params?.props || {}, callInfo.props);
+    if (unsupportedProps.length > 0) {
+      entry.attrs.push(`不支持参数${unsupportedProps.join('、')}`);
+    }
+    if (diffProps.length > 0) {
+      entry.attrs.push(`参数${diffProps.join('、')} 存在差异`);
+    }
+
+    if (entry.attrs.length > 0) {
+      result.components.push(entry);
+      if (result.status !== 3) result.status = 2;
+    }
+  }
+
+  private collectApiParamIssues(
+    paramRules: NonNullable<NonNullable<Rule['body']>['params']>['props'] & object,
+    usedProps?: string[]
+  ): { unsupportedProps: string[]; diffProps: string[] } {
+    const unsupportedProps: string[] = [];
+    const diffProps: string[] = [];
+
+    for (const [propKey, propRule] of Object.entries(paramRules)) {
+      if (usedProps && !usedProps.includes(propKey)) continue;
+      if (propRule.type === 0) unsupportedProps.push(propKey);
+      else if (propRule.type === 4) diffProps.push(`${propKey}的默认值`);
+      else if (propRule.type !== 7 && propRule.type !== 1) diffProps.push(propKey);
+    }
+
+    return { unsupportedProps, diffProps };
   }
 
   recordJson(fileName: string, rawJson: string): void {
@@ -202,39 +221,11 @@ class MacleReporter {
         return;
       }
       const data = parsed as Record<string, unknown>;
+      this.captureProjectName(fileName, data);
 
-      if (fileName === 'app.json' && typeof data.window === 'object' && data.window !== null) {
-        const title = (data.window as Record<string, unknown>).navigationBarTitleText;
-        if (typeof title === 'string') this.projectName = title;
-      }
-
-      const isPageJson = fileName.includes('pages/');
-      const ruleSet = isPageJson ? this.rules.pageconfig || {} : this.rules.globalconfig || {};
-
+      const ruleSet = fileName.includes('pages/') ? this.rules.pageconfig || {} : this.rules.globalconfig || {};
       for (const key of Object.keys(data)) {
-        const rule = ruleSet[key];
-        if (!rule || rule.type === 7) continue;
-
-        const entry: ReportComponent = {
-          name: key,
-          attrs: [],
-          doc: getRuleDoc(rule, false),
-        };
-
-        if (rule.status === 2) {
-          entry.attrs = ['属性不支持'];
-          result.components.push(entry);
-        } else if (
-          rule.status === 1 &&
-          rule.props &&
-          typeof data[key] === 'object' &&
-          data[key] !== null
-        ) {
-          for (const subProp of Object.keys(data[key])) {
-            if (rule.props[subProp]?.status === 2) entry.attrs.push(subProp);
-          }
-          if (entry.attrs.length > 0) result.components.push(entry);
-        }
+        this.evaluateJsonKey(key, data[key], ruleSet[key], result);
       }
 
       if (result.components.length > 0) result.status = 2;
@@ -245,6 +236,35 @@ class MacleReporter {
     }
 
     this.transforms[fileName] = result;
+  }
+
+  private captureProjectName(fileName: string, data: Record<string, unknown>): void {
+    if (fileName !== 'app.json' || typeof data.window !== 'object' || data.window === null) return;
+    const title = (data.window as Record<string, unknown>).navigationBarTitleText;
+    if (typeof title === 'string') this.projectName = title;
+  }
+
+  private evaluateJsonKey(
+    key: string,
+    value: unknown,
+    rule: Rule | undefined,
+    result: JsonTransform
+  ): void {
+    if (!rule || rule.type === 7) return;
+    const entry: ReportComponent = { name: key, attrs: [], doc: getRuleDoc(rule, false) };
+
+    if (rule.status === 2) {
+      entry.attrs = ['属性不支持'];
+      result.components.push(entry);
+      return;
+    }
+
+    if (rule.status === 1 && rule.props && typeof value === 'object' && value !== null) {
+      for (const subProp of Object.keys(value)) {
+        if (rule.props[subProp]?.status === 2) entry.attrs.push(subProp);
+      }
+      if (entry.attrs.length > 0) result.components.push(entry);
+    }
   }
 
   recordStyle(fileName: string): void {

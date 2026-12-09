@@ -1,6 +1,6 @@
-import fs = require('fs');
-import path = require('path');
-import vm = require('vm');
+import * as fs from 'fs';
+import * as path from 'path';
+import * as vm from 'vm';
 import * as babel from '@babel/core';
 import * as t from '@babel/types';
 import type { Node, VariableDeclaration, VariableDeclarator } from '@babel/types';
@@ -62,6 +62,14 @@ function isStaticInitializer(node: Node | null | undefined): boolean {
   );
 }
 
+function isIgnoredIdentifier(parent?: Node, property?: string): boolean {
+  if (!parent) return false;
+  if (t.isObjectProperty(parent) && property === 'key' && !parent.computed && !parent.shorthand) {
+    return true;
+  }
+  return t.isMemberExpression(parent) && property === 'property' && !parent.computed;
+}
+
 function collectReferences(
   node: Node | null | undefined,
   references: string[] = [],
@@ -70,24 +78,16 @@ function collectReferences(
 ): string[] {
   if (!node) return references;
   if (t.isIdentifier(node)) {
-    if (
-      !(
-        (parent &&
-          t.isObjectProperty(parent) &&
-          property === 'key' &&
-          !parent.computed &&
-          !parent.shorthand) ||
-        (parent && t.isMemberExpression(parent) && property === 'property' && !parent.computed)
-      )
-    ) {
+    if (!isIgnoredIdentifier(parent, property)) {
       references.push(node.name);
     }
     return references;
   }
 
   for (const [key, value] of Object.entries(node)) {
-    if (t.isNode(value)) collectReferences(value, references, node, key);
-    else if (Array.isArray(value)) {
+    if (t.isNode(value)) {
+      collectReferences(value, references, node, key);
+    } else if (Array.isArray(value)) {
       for (const child of value) {
         if (t.isNode(child)) collectReferences(child, references, node, key);
       }
@@ -148,6 +148,7 @@ const sandbox: JsonRecord = {
 };
 
 vm.createContext(sandbox);
+// eslint-disable-next-line sonarjs/code-eval -- offline build-time extraction in an isolated vm context
 vm.runInContext(staticCode, sandbox);
 
 const apis: Record<string, JsonRecord> = {};

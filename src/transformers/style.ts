@@ -10,7 +10,7 @@ const DEFAULT_RPX_PER_REM = 32;
 
 function convertRemToRpx(code: string, rpxPerRem: number): string {
   return code.replace(
-    /(^|[\s:(,])(-?(?:\d+\.?\d*|\.\d+))rem(?![a-zA-Z0-9_-])/g,
+    /(^|[\s:(,])(-?(?:\d+(?:\.\d*)?|\.\d+))rem(?![a-zA-Z0-9_-])/g,
     (_match, prefix: string, numStr: string) => {
       const value = Number(numStr);
       if (!Number.isFinite(value)) return `${prefix}${numStr}rem`;
@@ -33,7 +33,7 @@ export function transformWxssToMass(code: unknown = '', options: StyleTransformO
     .replace(/(@import\s+)([^"'()[;\s]+\.wxss)(?=\s*;)/gi, (_match, prefix: string, importPath: string) =>
       `${prefix}${importPath.replace(/\.wxss$/i, '.mass')}`
     )
-    .replace(/(url\(\s*["']?[^)"']*?)\.wxss(?=["']?\s*\))/gi, '$1.mass');
+    .replace(/(url\(\s*(?:"[^")]+|'[^')]+|[^)"'\s]+))\.wxss(?=["']?\s*\))/gi, '$1.mass');
 
   if (options.rem2rpx !== false) {
     const factor = typeof options.rem2rpx === 'number' && options.rem2rpx > 0

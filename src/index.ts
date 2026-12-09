@@ -1,6 +1,6 @@
-import fs = require('fs');
-import path = require('path');
-import fsExtra = require('@macle/fs-extra');
+import * as fs from 'fs';
+import * as path from 'path';
+import * as fsExtra from '@macle/fs-extra';
 import { transformWxmlToMaml } from './transformers/template';
 import { injectAppMassFixes, transformWxssToMass } from './transformers/style';
 import { transformJsToMacle } from './transformers/script';
@@ -9,10 +9,10 @@ import { apis, components, globalconfig, pageconfig } from './rules';
 import { uniMacleH5Plugin, type MacleH5PluginOptions } from './h5';
 import type { RuleSet } from './types';
 
-export interface MacleVitePlugin {
+interface MacleVitePlugin {
   name: string;
   enforce?: 'pre' | 'post';
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 interface MaclePluginOptions {
@@ -99,11 +99,18 @@ function moveLeakedWeixinFiles(entryDir: string, resolvedOutDir: string): void {
   }
 }
 
+interface BundleItem {
+  type?: string;
+  fileName?: string;
+  source?: unknown;
+  code?: string;
+}
+
 function renameBundleAsset(
-  bundle: Record<string, any>,
+  bundle: Record<string, BundleItem>,
   oldName: string,
   newName: string,
-  assetOrChunk: any,
+  assetOrChunk: BundleItem,
   transformSource?: (raw: string) => string
 ): void {
   assetOrChunk.fileName = newName;
@@ -112,6 +119,70 @@ function renameBundleAsset(
   }
   bundle[newName] = assetOrChunk;
   delete bundle[oldName];
+}
+
+function transformStyleBundleItem(
+  bundle: Record<string, BundleItem>,
+  fileName: string,
+  assetOrChunk: BundleItem,
+  reporter: MacleReporter,
+  rem2rpx: boolean | number | undefined
+): void {
+  reporter.recordStyle(fileName);
+  const isAppWxss = fileName === 'app.wxss';
+  renameBundleAsset(bundle, fileName, fileName.replace(/\.wxss$/, '.mass'), assetOrChunk, (raw) => {
+    const transformed = transformWxssToMass(raw, { rem2rpx });
+    return isAppWxss ? injectAppMassFixes(transformed) : transformed;
+  });
+}
+
+function transformJsBundleItem(
+  fileName: string,
+  assetOrChunk: BundleItem,
+  reporter: MacleReporter
+): void {
+  const rawJs = assetOrChunk.type === 'chunk' ? (assetOrChunk.code ?? '') : String(assetOrChunk.source);
+  const { code, calledApis } = transformJsToMacle(rawJs, fileName);
+  if (!fileName.includes('common/vendor.js')) reporter.recordScript(fileName, calledApis);
+  if (assetOrChunk.type === 'chunk') assetOrChunk.code = code;
+  else assetOrChunk.source = code;
+}
+
+function processBundleEntry(
+  bundle: Record<string, BundleItem>,
+  fileName: string,
+  assetOrChunk: BundleItem,
+  reporter: MacleReporter,
+  userOptions: MaclePluginOptions
+): void {
+  if (fileName.endsWith('.wxml') && 'source' in assetOrChunk) {
+    reporter.recordTemplate(fileName, String(assetOrChunk.source));
+    renameBundleAsset(bundle, fileName, fileName.replace(/\.wxml$/, '.maml'), assetOrChunk, transformWxmlToMaml);
+    return;
+  }
+  if (fileName.endsWith('.wxss') && 'source' in assetOrChunk) {
+    transformStyleBundleItem(bundle, fileName, assetOrChunk, reporter, userOptions.rem2rpx);
+    return;
+  }
+  if (fileName.endsWith('.wxs')) {
+    renameBundleAsset(bundle, fileName, fileName.replace(/\.wxs$/, '.sjs'), assetOrChunk, (raw) =>
+      raw.replace(/\.wxs(?=["'])/g, '.sjs')
+    );
+    return;
+  }
+  if (fileName.endsWith('.js')) {
+    transformJsBundleItem(fileName, assetOrChunk, reporter);
+    return;
+  }
+  if (fileName === 'project.config.json' && 'source' in assetOrChunk) {
+    assetOrChunk.source = transformProjectConfig(String(assetOrChunk.source), userOptions.es5);
+    return;
+  }
+  if (fileName.endsWith('.json') && 'source' in assetOrChunk) {
+    const rawJson = String(assetOrChunk.source).replace(/"subpackages"\s*:/g, '"subPackages":');
+    reporter.recordJson(fileName, rawJson);
+    assetOrChunk.source = rawJson;
+  }
 }
 
 function uniMaclePlugin(userOptions: MaclePluginOptions = {}): MacleVitePlugin {
@@ -152,7 +223,7 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): MacleVitePlugin {
       };
     },
 
-    configResolved(config: any) {
+    configResolved(config: { root?: string; build: { outDir: string } }) {
       entryDir = process.env.UNI_INPUT_DIR || config.root || process.cwd();
       resolvedOutDir = resolvedOutDir || config.build.outDir;
     },
@@ -161,42 +232,9 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): MacleVitePlugin {
       reporter.reset();
     },
 
-    generateBundle(_outputOptions: any, bundle: Record<string, any>) {
+    generateBundle(_outputOptions: unknown, bundle: Record<string, BundleItem>) {
       for (const [fileName, assetOrChunk] of Object.entries(bundle)) {
-        if (fileName.endsWith('.wxml') && 'source' in assetOrChunk) {
-          const rawWxml = String(assetOrChunk.source);
-          reporter.recordTemplate(fileName, rawWxml);
-          renameBundleAsset(bundle, fileName, fileName.replace(/\.wxml$/, '.maml'), assetOrChunk, transformWxmlToMaml);
-        } else if (fileName.endsWith('.wxss') && 'source' in assetOrChunk) {
-          reporter.recordStyle(fileName);
-          const isAppWxss = fileName === 'app.wxss';
-          renameBundleAsset(
-            bundle,
-            fileName,
-            fileName.replace(/\.wxss$/, '.mass'),
-            assetOrChunk,
-            (raw) => {
-              const transformed = transformWxssToMass(raw, { rem2rpx: userOptions.rem2rpx });
-              return isAppWxss ? injectAppMassFixes(transformed) : transformed;
-            }
-          );
-        } else if (fileName.endsWith('.wxs')) {
-          renameBundleAsset(bundle, fileName, fileName.replace(/\.wxs$/, '.sjs'), assetOrChunk, (raw) =>
-            raw.replace(/\.wxs(?=["'])/g, '.sjs')
-          );
-        } else if (fileName.endsWith('.js')) {
-          const rawJs = assetOrChunk.type === 'chunk' ? assetOrChunk.code : String(assetOrChunk.source);
-          const { code, calledApis } = transformJsToMacle(rawJs, fileName);
-          if (!fileName.includes('common/vendor.js')) reporter.recordScript(fileName, calledApis);
-          if (assetOrChunk.type === 'chunk') assetOrChunk.code = code;
-          else assetOrChunk.source = code;
-        } else if (fileName === 'project.config.json' && 'source' in assetOrChunk) {
-          assetOrChunk.source = transformProjectConfig(String(assetOrChunk.source), userOptions.es5);
-        } else if (fileName.endsWith('.json') && 'source' in assetOrChunk) {
-          const rawJson = String(assetOrChunk.source).replace(/"subpackages"\s*:/g, '"subPackages":');
-          reporter.recordJson(fileName, rawJson);
-          assetOrChunk.source = rawJson;
-        }
+        processBundleEntry(bundle, fileName, assetOrChunk, reporter, userOptions);
       }
     },
 

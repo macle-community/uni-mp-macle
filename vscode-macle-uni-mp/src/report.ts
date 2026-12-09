@@ -39,33 +39,45 @@ function readReport(outputDir: string): ReportPayload | undefined {
   const dataPath = path.join(outputDir, 'macle-report', 'report', 'js', 'data.js');
   if (!fs.existsSync(dataPath)) return undefined;
   const source = fs.readFileSync(dataPath, 'utf8');
-  const match = source.match(/^window\.pageData\s*=\s*([\s\S]*?);window\.ideLan=/);
-  if (!match) return undefined;
-  const parsed: unknown = JSON.parse(match[1]);
+  const startPrefix = 'window.pageData';
+  const endMarker = ';window.ideLan=';
+  const startIdx = source.indexOf(startPrefix);
+  const eqIdx = startIdx >= 0 ? source.indexOf('=', startIdx + startPrefix.length) : -1;
+  const endIdx = eqIdx >= 0 ? source.indexOf(endMarker, eqIdx + 1) : -1;
+  if (eqIdx === -1 || endIdx === -1) return undefined;
+  const parsed: unknown = JSON.parse(source.slice(eqIdx + 1, endIdx).trim());
   return parsed !== null && typeof parsed === 'object' ? (parsed as ReportPayload) : undefined;
+}
+
+function buildReportFinding(
+  fileName: string,
+  component: NonNullable<NonNullable<ReportPayload['transforms']>[string]['components']>[number],
+  payload: ReportPayload
+): ReportFinding {
+  const name = typeof component.name === 'string' ? component.name : 'Compatibility issue';
+  const apiName = name.replace(/^wx\./, '');
+  const lines = payload.apisLineMap?.[fileName]?.[apiName];
+  const attrs = Array.isArray(component.attrs)
+    ? component.attrs.filter((value): value is string => typeof value === 'string')
+    : [];
+  return {
+    fileName,
+    name,
+    details: attrs.join(', ') || 'Compatibility issue',
+    doc: typeof component.doc === 'string' ? component.doc : '',
+    line: Array.isArray(lines) && typeof lines[0] === 'number' ? lines[0] : undefined,
+    kind: name.startsWith('wx.') ? 'api' : 'component',
+  };
 }
 
 function getFindings(payload: ReportPayload): ReportFinding[] {
   const findings: ReportFinding[] = [];
   for (const [fileName, entry] of Object.entries(payload.transforms ?? {})) {
     if (!entry || typeof entry !== 'object' || !Array.isArray(entry.components)) continue;
-    for (const component of entry.components ?? []) {
-      if (!component || typeof component !== 'object') continue;
-      const name = typeof component.name === 'string' ? component.name : 'Compatibility issue';
-      const apiName = name.replace(/^wx\./, '');
-      const lines = payload.apisLineMap?.[fileName]?.[apiName];
-      findings.push({
-        fileName,
-        name,
-        details:
-          (Array.isArray(component.attrs)
-            ? component.attrs.filter((value): value is string => typeof value === 'string')
-            : []
-          ).join(', ') || 'Compatibility issue',
-        doc: typeof component.doc === 'string' ? component.doc : '',
-        line: Array.isArray(lines) && typeof lines[0] === 'number' ? lines[0] : undefined,
-        kind: name.startsWith('wx.') ? 'api' : 'component',
-      });
+    for (const component of entry.components) {
+      if (component && typeof component === 'object') {
+        findings.push(buildReportFinding(fileName, component, payload));
+      }
     }
   }
   return findings;

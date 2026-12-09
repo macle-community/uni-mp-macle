@@ -1,8 +1,8 @@
-import fs = require('fs');
-import path = require('path');
+import * as fs from 'fs';
+import * as path from 'path';
 import { spawn } from 'child_process';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
-import hx = require('hbuilderx');
+import * as hx from 'hbuilderx';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -130,13 +130,8 @@ async function runMacleBuild(projectDir: string, isProd: boolean): Promise<void>
   const localUniBin = path.join(projectDir, 'node_modules', '.bin', 'uni');
   const hasLocalUni = fs.existsSync(localUniBin);
   const cmd = hasLocalUni ? localUniBin : 'npx';
-  const args = hasLocalUni
-    ? isProd
-      ? ['build', '-p', 'mp-weixin']
-      : ['-p', 'mp-weixin']
-    : isProd
-      ? ['uni', 'build', '-p', 'mp-weixin']
-      : ['uni', '-p', 'mp-weixin'];
+  const baseArgs = isProd ? ['build', '-p', 'mp-weixin'] : ['-p', 'mp-weixin'];
+  const args = hasLocalUni ? baseArgs : ['uni', ...baseArgs];
 
   channel.appendLine(`\n[Macle] Starting ${mode.toUpperCase()} build -> ${outDir}\n`);
 

@@ -249,6 +249,33 @@ function recordLine(calledApis: CalledApis, key: string, sourceLine: number | un
   }
 }
 
+function extractOptionPropName(prop: BabelTypes.ObjectProperty): string | undefined {
+  if (!prop.computed && isIdentifier(prop.key)) return prop.key.name;
+  if (prop.key.type === STRING_LITERAL_TYPE || prop.key.type === 'NumericLiteral') {
+    return String(prop.key.value);
+  }
+  return undefined;
+}
+
+function rewriteOptionsProps(
+  options: BabelTypes.Node | undefined,
+  propName: string,
+  paramRules: Record<string, string> | undefined,
+  calledApis: CalledApis
+): void {
+  if (options?.type !== 'ObjectExpression') return;
+  for (const prop of options.properties) {
+    if (prop.type !== 'ObjectProperty') continue;
+    const originalKey = extractOptionPropName(prop);
+    if (!originalKey) continue;
+    calledApis[propName].props.push(originalKey);
+    const replacement = paramRules?.[originalKey];
+    if (!replacement) continue;
+    if (isIdentifier(prop.key)) prop.key.name = replacement;
+    else if (prop.key.type === STRING_LITERAL_TYPE) prop.key.value = replacement;
+  }
+}
+
 function recordAndRenameWxApi(
   member: MemberExpression,
   args: CallNode['arguments'],
@@ -257,26 +284,7 @@ function recordAndRenameWxApi(
   calledApis: CalledApis
 ): void {
   recordLine(calledApis, propName, sourceLine);
-
-  const paramRules = PARAM_RENAME_MAP[propName];
-  const options = args[0];
-  if (options?.type === 'ObjectExpression') {
-    for (const prop of options.properties) {
-      if (prop.type !== 'ObjectProperty') continue;
-      let originalKey: string | undefined;
-      if (!prop.computed && isIdentifier(prop.key)) {
-        originalKey = prop.key.name;
-      } else if (prop.key.type === STRING_LITERAL_TYPE || prop.key.type === 'NumericLiteral') {
-        originalKey = String(prop.key.value);
-      }
-      if (!originalKey) continue;
-      calledApis[propName].props.push(originalKey);
-      const replacement = paramRules?.[originalKey];
-      if (!replacement) continue;
-      if (isIdentifier(prop.key)) prop.key.name = replacement;
-      else if (prop.key.type === STRING_LITERAL_TYPE) prop.key.value = replacement;
-    }
-  }
+  rewriteOptionsProps(args[0], propName, PARAM_RENAME_MAP[propName], calledApis);
 
   const renamedApi = API_RENAME_MAP[propName];
   if (!renamedApi) return;
@@ -370,12 +378,12 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
             if (!isMemberExpression(callee) || !isIdentifier(callee.object)) return;
 
             const objName = callee.object.name;
-            const propName =
-              isIdentifier(callee.property) && !callee.computed
-                ? callee.property.name
-                : callee.computed && callee.property.type === STRING_LITERAL_TYPE
-                  ? callee.property.value
-                  : undefined;
+            let propName: string | undefined;
+            if (isIdentifier(callee.property) && !callee.computed) {
+              propName = callee.property.name;
+            } else if (callee.computed && callee.property.type === STRING_LITERAL_TYPE) {
+              propName = callee.property.value;
+            }
             if (!propName || (objName === WX_GLOBAL && propName === 'createPage')) return;
 
             const sourceLine = astPath.node.loc?.start.line;

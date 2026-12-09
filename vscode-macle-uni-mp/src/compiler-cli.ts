@@ -178,18 +178,75 @@ export function getMacleTargetPaths(projectRoot: string): MacleTargetPaths {
   };
 }
 
+function firstExistingCompiler(candidates: string[]): ResolvedCompiler | undefined {
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  return found ? { command: process.execPath || 'node', argsPrefix: [found] } : undefined;
+}
+
+function findCompilerInLocalToolkits(
+  config: ToolkitConfig,
+  context: vscode.ExtensionContext | undefined,
+  compilerFolder: string,
+  compilerArchiveName: string,
+  compilerExecutable: string
+): ResolvedCompiler | undefined {
+  const localToolkitSetting = vscode.workspace
+    .getConfiguration('macle.toolkit')
+    .get<string>('localPath', '')
+    .trim();
+  const localToolkitState = context?.globalState.get<string>('macle.toolkit.localPath');
+  const localToolkitCandidates = [
+    localToolkitSetting ? expandUserPath(localToolkitSetting) : '',
+    localToolkitState ? expandUserPath(localToolkitState) : '',
+    path.join(os.homedir(), 'macle', 'DevToolkit_26.6.0'),
+    path.join(os.homedir(), 'macle', 'DevToolkit_25.9.0'),
+  ].filter(Boolean);
+
+  for (const localToolkit of localToolkitCandidates) {
+    if (!fs.existsSync(localToolkit)) continue;
+    const found = firstExistingCompiler([
+      path.join(localToolkit, compilerFolder, compilerExecutable),
+      path.join(localToolkit, compilerArchiveName, compilerExecutable),
+      path.join(localToolkit, config.toolkit.contentsFolder, compilerArchiveName, compilerExecutable),
+      path.join(localToolkit, 'DevToolkit_26.6.0-LG0001', 'Macle_26.6.0-LG0001_Engine_Compiler', compilerExecutable),
+      path.join(localToolkit, 'Macle_25.9.0_Engine_Compiler', compilerExecutable),
+    ]);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function findCompilerInGlobalStorage(
+  config: ToolkitConfig,
+  context: vscode.ExtensionContext,
+  compilerFolder: string,
+  compilerArchiveName: string,
+  compilerExecutable: string
+): ResolvedCompiler | undefined {
+  try {
+    const toolkitRoot = path.join(
+      context.globalStorageUri.fsPath,
+      config.toolkit.storageFolder,
+      config.toolkit.version
+    );
+    return firstExistingCompiler([
+      path.join(toolkitRoot, compilerFolder, compilerExecutable),
+      path.join(toolkitRoot, config.toolkit.contentsFolder, compilerArchiveName, compilerExecutable),
+    ]);
+  } catch {
+    return undefined;
+  }
+}
+
 export function resolveMacleCompiler(context?: vscode.ExtensionContext): ResolvedCompiler | undefined {
-  // 1. User configuration setting: macle.compiler.path
   const customPathRaw = vscode.workspace.getConfiguration('macle').get<string>('compiler.path')?.trim();
   const customPath = customPathRaw ? expandUserPath(customPathRaw) : '';
   if (customPath && fs.existsSync(customPath)) {
-    if (customPath.endsWith('.js')) {
-      return { command: process.execPath || 'node', argsPrefix: [customPath] };
-    }
-    return { command: customPath, argsPrefix: [] };
+    return customPath.endsWith('.js')
+      ? { command: process.execPath || 'node', argsPrefix: [customPath] }
+      : { command: customPath, argsPrefix: [] };
   }
 
-  // 2. Resolve compiler path from toolkit configuration
   try {
     const config = loadToolkitConfig(context);
     const compilerFolder = config.toolkit.compilerFolder || 'engine-compiler';
@@ -197,57 +254,24 @@ export function resolveMacleCompiler(context?: vscode.ExtensionContext): Resolve
     const compilerArchiveName =
       config.archives.compiler?.replace(/\.zip$/i, '') || 'Macle_26.6.0-LG0001_Engine_Compiler';
 
-    // 2a. User-configured or saved toolkit local path
-    const localToolkitSetting = vscode.workspace
-      .getConfiguration('macle.toolkit')
-      .get<string>('localPath', '')
-      .trim();
-    const localToolkitState = context?.globalState.get<string>('macle.toolkit.localPath');
-    const localToolkitCandidates = [
-      localToolkitSetting ? expandUserPath(localToolkitSetting) : '',
-      localToolkitState ? expandUserPath(localToolkitState) : '',
-      path.join(os.homedir(), 'macle', 'DevToolkit_26.6.0'),
-      path.join(os.homedir(), 'macle', 'DevToolkit_25.9.0'),
-    ].filter(Boolean);
+    const localMatch = findCompilerInLocalToolkits(
+      config,
+      context,
+      compilerFolder,
+      compilerArchiveName,
+      compilerExecutable
+    );
+    if (localMatch) return localMatch;
 
-    for (const localToolkit of localToolkitCandidates) {
-      if (fs.existsSync(localToolkit)) {
-        const candidates = [
-          path.join(localToolkit, compilerFolder, compilerExecutable),
-          path.join(localToolkit, compilerArchiveName, compilerExecutable),
-          path.join(localToolkit, config.toolkit.contentsFolder, compilerArchiveName, compilerExecutable),
-          path.join(localToolkit, 'DevToolkit_26.6.0-LG0001', 'Macle_26.6.0-LG0001_Engine_Compiler', compilerExecutable),
-          path.join(localToolkit, 'Macle_25.9.0_Engine_Compiler', compilerExecutable),
-        ];
-        for (const candidate of candidates) {
-          if (fs.existsSync(candidate)) {
-            return { command: process.execPath || 'node', argsPrefix: [candidate] };
-          }
-        }
-      }
-    }
-
-    // 2b. Extracted toolkit directory in globalStorage
     if (context) {
-      try {
-        const storageRoot = context.globalStorageUri.fsPath;
-        const toolkitRoot = path.join(
-          storageRoot,
-          config.toolkit.storageFolder,
-          config.toolkit.version
-        );
-        const candidates = [
-          path.join(toolkitRoot, compilerFolder, compilerExecutable),
-          path.join(toolkitRoot, config.toolkit.contentsFolder, compilerArchiveName, compilerExecutable),
-        ];
-        for (const candidate of candidates) {
-          if (fs.existsSync(candidate)) {
-            return { command: process.execPath || 'node', argsPrefix: [candidate] };
-          }
-        }
-      } catch {
-        // ignore
-      }
+      const storageMatch = findCompilerInGlobalStorage(
+        config,
+        context,
+        compilerFolder,
+        compilerArchiveName,
+        compilerExecutable
+      );
+      if (storageMatch) return storageMatch;
     }
   } catch {
     // ignore

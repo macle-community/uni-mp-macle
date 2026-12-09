@@ -121,6 +121,14 @@ function componentDocumentation(name: string): vscode.MarkdownString {
   return markdown;
 }
 
+function componentStatusDetail(name: string): string {
+  if (name.startsWith('maui-')) return 'MAUI UI library component (manual registration)';
+  const status = components[name]?.status;
+  if (status === 2) return 'Unsupported in Macle';
+  if (status === 1) return 'Partially supported in Macle';
+  return 'Macle component';
+}
+
 function componentCompletionItems(
   position: vscode.Position,
   prefix: string
@@ -133,13 +141,7 @@ function componentCompletionItems(
       const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Class);
       item.range = range;
       item.insertText = name;
-      item.detail = name.startsWith('maui-')
-        ? 'MAUI UI library component (manual registration)'
-        : components[name]?.status === 2
-          ? 'Unsupported in Macle'
-          : components[name]?.status === 1
-            ? 'Partially supported in Macle'
-            : 'Macle component';
+      item.detail = componentStatusDetail(name);
       item.documentation = componentDocumentation(name);
       return item;
     });
@@ -200,16 +202,22 @@ export function componentCompletionProvider(): vscode.CompletionItemProvider {
       if (vueSectionAt(text, document.offsetAt(position)) !== 'template') return undefined;
 
       const before = document.lineAt(position.line).text.slice(0, position.character);
-      const attributeTag = before.match(/<([A-Za-z][\w-]*)\s+([^<>]*)$/);
-      if (attributeTag) {
-        const componentName = attributeTag[1].toLowerCase();
-        const attributePrefix = attributeTag[2].match(/[\w-]*$/)?.[0] ?? '';
+      const openIdx = before.lastIndexOf('<');
+      if (openIdx === -1) return undefined;
+      const insideTag = before.slice(openIdx + 1);
+      if (insideTag.includes('>')) return undefined;
+
+      const attrSplit = insideTag.match(/^([A-Za-z][\w-]*)\s([\s\S]*)$/);
+      if (attrSplit) {
+        const componentName = attrSplit[1].toLowerCase();
+        const rawTail = attrSplit[2];
+        const attributePrefix = rawTail.split(/[^A-Za-z0-9_-]/).pop() ?? '';
         return attributeCompletionItems(componentName, position, attributePrefix);
       }
 
-      const tag = before.match(/<([A-Za-z][\w-]*)?$/);
-      if (!tag) return undefined;
-      return componentCompletionItems(position, tag[1] ?? '');
+      const tagMatch = insideTag.match(/^([A-Za-z][\w-]*)?$/);
+      if (!tagMatch) return undefined;
+      return componentCompletionItems(position, tagMatch[1] ?? '');
     },
   };
 }

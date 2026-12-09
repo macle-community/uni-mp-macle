@@ -29,6 +29,55 @@ export function createConditionalDecorations(context: vscode.ExtensionContext): 
 
   context.subscriptions.push(macleDecoration, otherPlatformDecoration);
 
+  function pushDirectiveRange(
+    block: ConditionalBlock,
+    endLine: number,
+    editor: vscode.TextEditor,
+    macle: vscode.DecorationOptions[],
+    other: vscode.DecorationOptions[]
+  ): void {
+    const range = new vscode.Range(
+      new vscode.Position(block.startLine, 0),
+      editor.document.lineAt(endLine).range.end
+    );
+    (block.initialIncludesMacle ? macle : other).push({ range });
+  }
+
+  function applyDirectiveLine(
+    kind: string,
+    line: number,
+    stack: ConditionalBlock[],
+    editor: vscode.TextEditor,
+    macle: vscode.DecorationOptions[],
+    other: vscode.DecorationOptions[]
+  ): void {
+    if (kind === 'ifdef' || kind === 'ifndef') {
+      const parentIncludesMacle = stack.every((block) => block.includeForMacle);
+      const includesMacle = parentIncludesMacle && kind === 'ifdef';
+      stack.push({
+        startLine: line,
+        condition: kind === 'ifdef',
+        inElse: false,
+        parentIncludesMacle,
+        includeForMacle: includesMacle,
+        initialIncludesMacle: includesMacle,
+      });
+      return;
+    }
+
+    if (kind === 'else' && stack.length > 0) {
+      const block = stack[stack.length - 1];
+      block.inElse = !block.inElse;
+      block.includeForMacle =
+        block.parentIncludesMacle && (block.inElse ? !block.condition : block.condition);
+      return;
+    }
+
+    if (kind === 'endif' && stack.length > 0) {
+      pushDirectiveRange(stack.pop()!, line, editor, macle, other);
+    }
+  }
+
   function update(editor: vscode.TextEditor): void {
     const stack: ConditionalBlock[] = [];
     const macle: vscode.DecorationOptions[] = [];
@@ -40,47 +89,12 @@ export function createConditionalDecorations(context: vscode.ExtensionContext): 
         /^\s*(?:\/\/|<!--|\/\*)\s*#(?:(ifdef|ifndef)\s+MP-MACLE\b|(else|endif)\b)/
       );
       if (!match) continue;
-
-      const kind = match[1] ?? match[2];
-      if (kind === 'ifdef' || kind === 'ifndef') {
-        const parentIncludesMacle = stack.every((block) => block.includeForMacle);
-        const includesMacle = parentIncludesMacle && kind === 'ifdef';
-        stack.push({
-          startLine: line,
-          condition: kind === 'ifdef',
-          inElse: false,
-          parentIncludesMacle,
-          includeForMacle: includesMacle,
-          initialIncludesMacle: includesMacle,
-        });
-        continue;
-      }
-
-      if (kind === 'else' && stack.length > 0) {
-        const block = stack[stack.length - 1];
-        block.inElse = !block.inElse;
-        block.includeForMacle =
-          block.parentIncludesMacle && (block.inElse ? !block.condition : block.condition);
-        continue;
-      }
-
-      if (kind === 'endif' && stack.length > 0) {
-        const block = stack.pop()!;
-        const range = new vscode.Range(
-          new vscode.Position(block.startLine, 0),
-          editor.document.lineAt(line).range.end
-        );
-        (block.initialIncludesMacle ? macle : other).push({ range });
-      }
+      applyDirectiveLine(match[1] ?? match[2], line, stack, editor, macle, other);
     }
 
     const finalLine = Math.max(0, editor.document.lineCount - 1);
     for (const block of stack) {
-      const range = new vscode.Range(
-        new vscode.Position(block.startLine, 0),
-        editor.document.lineAt(finalLine).range.end
-      );
-      (block.initialIncludesMacle ? macle : other).push({ range });
+      pushDirectiveRange(block, finalLine, editor, macle, other);
     }
 
     editor.setDecorations(macleDecoration, macle);
