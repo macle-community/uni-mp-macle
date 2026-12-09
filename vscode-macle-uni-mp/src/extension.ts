@@ -28,18 +28,8 @@ import {
   resolveMacleCompiler,
 } from './compiler-cli';
 import { showWelcomePage } from './welcome';
-
-const outputChannel = vscode.window.createOutputChannel('Macle uni-app');
-
-let buildProcess: ChildProcess | undefined;
-// The simulator process this extension started: the desktop simulator, or the
-// web simulator when it was explicitly requested.
-let simulatorProcess: ChildProcess | undefined;
-let pureMacleWatcher: vscode.Disposable | undefined;
-let pureMacleRebuildTimer: NodeJS.Timeout | undefined;
-let isPureMacleRebuilding = false;
-let pendingPureMacleRebuild = false;
-let statusBarItem: vscode.StatusBarItem | undefined;
+import { state } from './state';
+import { downloadToolkitFile } from './toolkit/download';
 
 function presentSimulatorUrl(url: string, label = 'Macle Simulator'): void {
   void vscode.env.openExternal(vscode.Uri.parse(url));
@@ -85,14 +75,6 @@ function findXAuthority(runtimeDir: string): string | undefined {
   }
 }
 
-/**
- * Environment for the Macle desktop simulator. VS Code exports
- * ELECTRON_RUN_AS_NODE to its children, which makes an Electron binary start
- * as a plain Node process instead of opening its window. The simulator launcher
- * and the simulator itself both switch to browser mode when DISPLAY and
- * WAYLAND_DISPLAY are unset, so a desktop session the editor did not inherit
- * is detected from the X11 socket.
- */
 function desktopSimulatorEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -108,22 +90,18 @@ function desktopSimulatorEnv(): NodeJS.ProcessEnv {
     process.env.XDG_RUNTIME_DIR || (uid === undefined ? undefined : `/run/user/${uid}`);
   const xAuthority = runtimeDir && !env.XAUTHORITY ? findXAuthority(runtimeDir) : undefined;
   if (xAuthority) env.XAUTHORITY = xAuthority;
-  outputChannel.appendLine(
+  state.outputChannel.appendLine(
     `[Simulator] No display was inherited from the editor; using DISPLAY=${env.DISPLAY}.`,
   );
   return env;
 }
 
-/**
- * The desktop simulator is the only one the extension opens on its own. The
- * browser-based web simulator remains available as an explicit choice.
- */
 async function offerWebSimulator(
   message: string,
   outputDir: string,
   context: vscode.ExtensionContext,
 ): Promise<void> {
-  outputChannel.appendLine(message);
+  state.outputChannel.appendLine(message);
   const choice = await vscode.window.showErrorMessage(message, 'Open Web Simulator');
   if (choice === 'Open Web Simulator') {
     await openWebSimulator(outputDir, context);
@@ -135,7 +113,7 @@ function syncCompiledAppToComposeDebug(compileApp: string, debugApp: string): vo
     if (!fs.existsSync(compileApp) || !fs.existsSync(path.dirname(debugApp))) return;
     fs.cpSync(compileApp, debugApp, { recursive: true, force: true });
   } catch (err) {
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `[Macle] Failed to sync compiled app to compose debug dir: ${String(err)}`,
     );
   }
@@ -199,10 +177,10 @@ async function reloadSimulatorViaCdp(ports: number[]): Promise<void> {
 }
 
 function requestSimulatorRefresh(): void {
-  if (!simulatorProcess || simulatorProcess.exitCode !== null || !simulatorProcess.connected)
+  if (!state.simulatorProcess || state.simulatorProcess.exitCode !== null || !state.simulatorProcess.connected)
     return;
   try {
-    simulatorProcess.send('refresh-simulator');
+    state.simulatorProcess.send('refresh-simulator');
   } catch {
     // ignore a simulator that already closed its channel
   }
@@ -228,22 +206,22 @@ function notifySimulatorReload(port = 30000): void {
 }
 
 function updateStatusBarWatchState(watching: boolean, compiling = false): void {
-  if (!statusBarItem) return;
+  if (!state.statusBarItem) return;
   if (compiling) {
-    statusBarItem.text = '$(sync~spin) Macle: Compiling...';
-    statusBarItem.tooltip = 'Auto-recompiling Pure Macle changes...';
+    state.statusBarItem.text = '$(sync~spin) Macle: Compiling...';
+    state.statusBarItem.tooltip = 'Auto-recompiling Pure Macle changes...';
   } else if (watching) {
-    statusBarItem.text = '$(eye) Macle: Watching';
-    statusBarItem.tooltip =
+    state.statusBarItem.text = '$(eye) Macle: Watching';
+    state.statusBarItem.tooltip =
       'Macle Simulator is active and watching for changes. Click to recompile.';
   } else {
-    statusBarItem.text = '$(play) Macle Preview';
-    statusBarItem.tooltip = 'Build Pure Macle or uni-app and open in Macle Simulator';
+    state.statusBarItem.text = '$(play) Macle Preview';
+    state.statusBarItem.tooltip = 'Build Pure Macle or uni-app and open in Macle Simulator';
   }
 }
 
 function startPureMacleWatcher(root: string, context: vscode.ExtensionContext): void {
-  if (pureMacleWatcher) {
+  if (state.pureMacleWatcher) {
     updateStatusBarWatchState(true);
     return;
   }
@@ -253,7 +231,7 @@ function startPureMacleWatcher(root: string, context: vscode.ExtensionContext): 
     '**/*.{maml,mass,js,ts,json,sjs,png,jpg,jpeg,svg}',
   );
   const watcher = vscode.workspace.createFileSystemWatcher(pattern);
-  pureMacleWatcher = watcher;
+  state.pureMacleWatcher = watcher;
   context.subscriptions.push(watcher);
 
   const onChange = (uri: vscode.Uri) => {
@@ -268,10 +246,10 @@ function startPureMacleWatcher(root: string, context: vscode.ExtensionContext): 
       return;
     }
 
-    if (pureMacleRebuildTimer) {
-      clearTimeout(pureMacleRebuildTimer);
+    if (state.pureMacleRebuildTimer) {
+      clearTimeout(state.pureMacleRebuildTimer);
     }
-    pureMacleRebuildTimer = setTimeout(() => {
+    state.pureMacleRebuildTimer = setTimeout(() => {
       void triggerPureMacleWatchRebuild(root, rel, context);
     }, 250);
   };
@@ -280,7 +258,7 @@ function startPureMacleWatcher(root: string, context: vscode.ExtensionContext): 
   watcher.onDidCreate(onChange);
   watcher.onDidDelete(onChange);
 
-  outputChannel.appendLine(`[Watch] Pure Macle file watcher active for ${root}`);
+  state.outputChannel.appendLine(`[Watch] Pure Macle file watcher active for ${root}`);
   updateStatusBarWatchState(true);
 }
 
@@ -289,13 +267,13 @@ async function triggerPureMacleWatchRebuild(
   changedFile: string,
   context: vscode.ExtensionContext,
 ): Promise<void> {
-  if (isPureMacleRebuilding) {
-    pendingPureMacleRebuild = true;
+  if (state.isPureMacleRebuilding) {
+    state.pendingPureMacleRebuild = true;
     return;
   }
 
-  isPureMacleRebuilding = true;
-  outputChannel.appendLine(
+  state.isPureMacleRebuilding = true;
+  state.outputChannel.appendLine(
     `[Watch] Change detected in ${changedFile}. Auto-recompiling Pure Macle...`,
   );
   updateStatusBarWatchState(true, true);
@@ -306,226 +284,11 @@ async function triggerPureMacleWatchRebuild(
     const port = config.webSimulator?.port || 30001;
     notifySimulatorReload(port);
   } finally {
-    isPureMacleRebuilding = false;
+    state.isPureMacleRebuilding = false;
     updateStatusBarWatchState(true, false);
-    if (pendingPureMacleRebuild) {
-      pendingPureMacleRebuild = false;
+    if (state.pendingPureMacleRebuild) {
+      state.pendingPureMacleRebuild = false;
       void triggerPureMacleWatchRebuild(root, 'pending changes', context);
-    }
-  }
-}
-let toolkitInstallPromise:
-  | Promise<{
-      toolkitRoot: string;
-      simulatorInstalled: boolean;
-      officialExtensionInstalled: boolean;
-    }>
-  | undefined;
-
-class DownloadInterruptedError extends Error {}
-
-function downloadToolkitAttempt(
-  url: URL,
-  destination: string,
-  progress: vscode.Progress<{ message?: string; increment?: number }>,
-  state: { received: number; reportedPercent: number },
-  redirects: number,
-  token?: vscode.CancellationToken,
-): Promise<number | undefined> {
-  return new Promise((resolve, reject) => {
-    const config = loadToolkitConfig();
-    if (!config) {
-      reject(new Error('The toolkit configuration was not loaded.'));
-      return;
-    }
-    if (redirects > config.download.redirectLimit) {
-      reject(new Error('The toolkit download exceeded the redirect limit.'));
-      return;
-    }
-    if (token?.isCancellationRequested) {
-      reject(new Error('Download cancelled by user.'));
-      return;
-    }
-
-    // Resume support: pick up where a previous attempt left off.
-    let resumeFrom = 0;
-    try {
-      resumeFrom = fs.statSync(destination).size;
-    } catch {
-      resumeFrom = 0;
-    }
-    if (resumeFrom > 0) {
-      outputChannel.appendLine(`Resuming download from byte ${resumeFrom}...`);
-    }
-
-    const headers: Record<string, string> = {};
-    if (resumeFrom > 0) headers['Range'] = `bytes=${resumeFrom}-`;
-
-    const request = https.get(url, { headers }, (response) => {
-      const status = response.statusCode ?? 0;
-      if ([301, 302, 303, 307, 308].includes(status)) {
-        response.resume();
-        const location = response.headers.location;
-        if (!location) {
-          reject(new Error(`The toolkit server returned HTTP ${status} without a redirect URL.`));
-          return;
-        }
-        const redirectUrl = new URL(location, url);
-        if (redirectUrl.protocol !== 'https:') {
-          reject(new Error('The toolkit server redirected to a non-HTTPS URL.'));
-          return;
-        }
-        void downloadToolkitAttempt(
-          redirectUrl,
-          destination,
-          progress,
-          state,
-          redirects + 1,
-          token,
-        ).then(resolve, reject);
-        return;
-      }
-
-      // Server ignored the Range header and is restarting from scratch.
-      if (status === 200 && resumeFrom > 0) {
-        response.destroy();
-        outputChannel.appendLine(
-          'Server does not support resume (HTTP 200 for range request); restarting download.',
-        );
-        fs.promises
-          .rm(destination, { force: true })
-          .then(() =>
-            downloadToolkitAttempt(
-              url,
-              destination,
-              progress,
-              { received: 0, reportedPercent: 0 },
-              redirects,
-              token,
-            ),
-          )
-          .then(resolve, reject);
-        return;
-      }
-
-      // Range beyond file size — the partial file is already complete.
-      if (status === 416) {
-        response.resume();
-        fs.promises.stat(destination).then(
-          (stat) => resolve(stat.size),
-          () => reject(new Error('The toolkit server returned HTTP 416 for the resume request.')),
-        );
-        return;
-      }
-
-      if (status !== 200 && status !== 206) {
-        response.resume();
-        reject(new Error(`The toolkit server returned HTTP ${status}.`));
-        return;
-      }
-
-      const resuming = status === 206;
-      const rangeTotal = Number(response.headers['content-length']);
-      const total =
-        Number.isFinite(rangeTotal) && rangeTotal > 0
-          ? resuming
-            ? resumeFrom + rangeTotal
-            : rangeTotal
-          : undefined;
-
-      state.received = resuming ? resumeFrom : 0;
-      state.reportedPercent = 0;
-
-      const output = fs.createWriteStream(destination, { flags: resuming ? 'a' : 'w' });
-      response.on('data', (chunk: Buffer) => {
-        if (token?.isCancellationRequested) {
-          response.destroy();
-          output.destroy();
-          reject(new Error('Download cancelled by user.'));
-          return;
-        }
-        state.received += chunk.length;
-        const receivedMb = (state.received / (1024 * 1024)).toFixed(1);
-        if (total && total > 0) {
-          const percent = Math.floor((state.received / total) * 100);
-          progress.report({
-            message: `${percent}% (${receivedMb} MB)`,
-            increment: Math.max(0, percent - state.reportedPercent),
-          });
-          state.reportedPercent = Math.max(state.reportedPercent, percent);
-        } else {
-          progress.report({ message: `${receivedMb} MB` });
-        }
-      });
-      response.on('error', reject);
-      response.on('aborted', () => {
-        output.destroy();
-        reject(new DownloadInterruptedError('The toolkit download was interrupted.'));
-      });
-      output.on('error', reject);
-      output.on('finish', () => {
-        output.close((error) => {
-          if (error) {
-            reject(error);
-            return;
-          }
-          if (total && state.received < total) {
-            reject(
-              new DownloadInterruptedError(
-                `The toolkit download ended early (${state.received} of ${total} bytes).`,
-              ),
-            );
-            return;
-          }
-          resolve(total);
-        });
-      });
-      response.pipe(output);
-    });
-    request.setTimeout(config.download.timeoutMs, () =>
-      request.destroy(new DownloadInterruptedError('The toolkit download timed out.')),
-    );
-    request.on('error', reject);
-
-    token?.onCancellationRequested(() => {
-      request.destroy(new Error('Download cancelled by user.'));
-    });
-  });
-}
-
-async function downloadToolkitFile(
-  url: URL,
-  destination: string,
-  progress: vscode.Progress<{ message?: string; increment?: number }>,
-  state: { received: number; reportedPercent: number },
-  redirects = 0,
-  token?: vscode.CancellationToken,
-): Promise<void> {
-  const maxAttempts = 10;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      await downloadToolkitAttempt(url, destination, progress, state, redirects, token);
-      return;
-    } catch (error) {
-      if (token?.isCancellationRequested) throw error;
-      const message = String(error);
-      const recoverable =
-        error instanceof DownloadInterruptedError ||
-        message.includes('interrupted') ||
-        message.includes('timed out') ||
-        message.includes('ECONNRESET') ||
-        message.includes('EPIPE') ||
-        message.includes('ETIMEDOUT') ||
-        message.includes('socket hang up');
-      if (!recoverable || attempt === maxAttempts) throw error;
-      const delayMs = Math.min(2000 * attempt, 10000);
-      outputChannel.appendLine(
-        `Download attempt ${attempt}/${maxAttempts} failed (${message}). Retrying in ${Math.round(delayMs / 1000)}s...`,
-      );
-      void vscode.window.showInformationMessage(
-        `Toolkit download interrupted — resuming automatically (attempt ${attempt + 1} of ${maxAttempts})...`,
-      );
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
 }
@@ -547,15 +310,6 @@ function extractZipWithSystemUnzip(source: string, destination: string): Promise
   });
 }
 
-/**
- * Extract via libarchive compiled to WebAssembly (libarchive-wasm).
- *
- * This handles archive variants the other extractors cannot, such as
- * Deflate64 (method 9) compressed entries, unusual zip64 layouts and
- * archives whose central directory confuses yauzl/Info-ZIP. It loads the
- * whole archive into memory, so it is only used as a fallback for archives
- * the streaming extractors failed on.
- */
 async function extractZipWithLibarchive(
   context: vscode.ExtensionContext,
   source: string,
@@ -595,13 +349,13 @@ async function extractZipWithLibarchive(
     for (const entry of reader.entries()) {
       const entryPath = entry.getPathname();
       if (!entryPath || entryPath.includes('../')) {
-        outputChannel.appendLine(`Skipping unsafe archive entry: ${entryPath}`);
+        state.outputChannel.appendLine(`Skipping unsafe archive entry: ${entryPath}`);
         continue;
       }
       const normalized = entryPath.replace(/\\/g, '/').replace(/^\/+/, '');
       const target = path.resolve(destinationRoot, normalized);
       if (target !== destinationRoot && !target.startsWith(destinationRoot + path.sep)) {
-        outputChannel.appendLine(`Skipping archive entry outside destination: ${entryPath}`);
+        state.outputChannel.appendLine(`Skipping archive entry outside destination: ${entryPath}`);
         continue;
       }
 
@@ -613,7 +367,7 @@ async function extractZipWithLibarchive(
       }
       if (filetype === 'SymbolicLink') {
         // Refuse to create symlinks from untrusted archives.
-        outputChannel.appendLine(`Skipping symlink entry: ${entryPath}`);
+        state.outputChannel.appendLine(`Skipping symlink entry: ${entryPath}`);
         continue;
       }
 
@@ -649,7 +403,7 @@ async function extractZipWithLibarchive(
       /* ignore */
     }
   }
-  outputChannel.appendLine(
+  state.outputChannel.appendLine(
     `libarchive-wasm extracted ${extractedFiles} files, ${extractedDirs} directories from ${archiveLabel}`,
   );
 }
@@ -659,12 +413,6 @@ interface ArchiveSignatureInfo {
   hex: string;
 }
 
-/**
- * Detect the archive type from the leading bytes. ZIP archives start with
- * "PK"; toolkit archives are sometimes RAR ("Rar!"), 7-Zip ("7z\xBC\xAF") or
- * self-extracting executables with an MZ header — all of which libarchive-wasm
- * can read even when the file is named .zip.
- */
 async function detectArchiveSignature(filePath: string): Promise<ArchiveSignatureInfo | null> {
   try {
     const handle = await fs.promises.open(filePath, 'r');
@@ -707,7 +455,7 @@ async function extractZip(
 
   const stat = await fs.promises.stat(source).catch(() => undefined);
   const sizeLabel = stat ? `${stat.size} bytes` : 'unknown size';
-  outputChannel.appendLine(`Extracting ${source} (${sizeLabel})...`);
+  state.outputChannel.appendLine(`Extracting ${source} (${sizeLabel})...`);
 
   if (!stat || stat.size === 0) {
     throw new Error(
@@ -719,19 +467,19 @@ async function extractZip(
   // libarchive-wasm reads. Log what we found and let the extractors decide.
   const signature = await detectArchiveSignature(source);
   if (!signature || signature.format === 'unknown') {
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `Warning: ${path.basename(source)} has an unrecognized leading signature ` +
         `(${signature ? signature.hex : 'unreadable'}). Attempting extraction anyway.`,
     );
   } else if (signature.format !== 'zip') {
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `${path.basename(source)} is ${signature.format} data (starts with ${signature.hex}) — ` +
         `skipping extract-zip and using libarchive-wasm.`,
     );
     await extractZipWithLibarchive(context, source, destination);
     return;
   } else {
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `${path.basename(source)} has a valid ZIP signature (${signature.hex}).`,
     );
   }
@@ -742,23 +490,23 @@ async function extractZip(
     return;
   } catch (error) {
     extractZipError = error;
-    outputChannel.appendLine(`extract-zip failed for ${path.basename(source)}: ${String(error)}`);
+    state.outputChannel.appendLine(`extract-zip failed for ${path.basename(source)}: ${String(error)}`);
   }
   let libarchiveError: unknown;
   try {
     await extractZipWithLibarchive(context, source, destination);
-    outputChannel.appendLine(`Extracted ${path.basename(source)} with libarchive-wasm.`);
+    state.outputChannel.appendLine(`Extracted ${path.basename(source)} with libarchive-wasm.`);
     return;
   } catch (error) {
     libarchiveError = error;
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `libarchive-wasm failed for ${path.basename(source)}: ${String(error)}`,
     );
   }
   try {
     if (process.platform === 'win32') {
       // Official VS Code on Windows has no system unzip binary.
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `System unzip is not available on ${process.platform} — skipping the final fallback.`,
       );
       throw new Error('System unzip is not available on this platform.');
@@ -841,11 +589,6 @@ async function findFileWithExtension(root: string, extension: string): Promise<s
   return undefined;
 }
 
-/**
- * Poll briefly for the newly installed extension to become visible. A freshly
- * installed extension may not appear in the current session until the window
- * reloads, so this is informational only.
- */
 async function waitForExtensionVisible(extensionId: string, timeoutMs = 10000): Promise<boolean> {
   if (vscode.extensions.getExtension(extensionId)) return true;
   const deadline = Date.now() + timeoutMs;
@@ -872,18 +615,6 @@ async function waitForExtensionVisible(extensionId: string, timeoutMs = 10000): 
   });
 }
 
-/**
- * Install the official Macle VS Code extension, step by step:
- *
- *  1. Try the marketplace (gallery) by extension ID.
- *  2. If that fails, install from the .vsix shipped inside the toolkit's IDE archive.
- *  3. If that also fails, show the user the .vsix path so it can be installed
- *     manually with "Extensions: Install from VSIX...".
- *
- * A completed install command (no thrown error) is treated as success — VS Code
- * shows its own "Completed installing extension." notification. The extension
- * may only become visible/active after a window reload.
- */
 async function installOfficialIdeExtension(
   context: vscode.ExtensionContext,
   _toolkitRoot: string,
@@ -899,11 +630,11 @@ async function installOfficialIdeExtension(
     await vscode.commands.executeCommand('workbench.extensions.installExtension', target);
     const visible = await waitForExtensionVisible(officialExtensionId);
     if (visible) {
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `Installed official Macle extension ${officialExtensionId} ${label}.`,
       );
     } else {
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `Install command ${label} completed; ${officialExtensionId} is not visible in this session yet. ` +
           `A window reload will activate it.`,
       );
@@ -912,20 +643,20 @@ async function installOfficialIdeExtension(
   };
 
   if (vscode.extensions.getExtension(officialExtensionId)) {
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `Official Macle extension ${officialExtensionId} is already installed.`,
     );
     return true;
   }
 
   // Step 1: marketplace / gallery install by ID.
-  outputChannel.appendLine(`Trying to install ${officialExtensionId} from the marketplace...`);
+  state.outputChannel.appendLine(`Trying to install ${officialExtensionId} from the marketplace...`);
   try {
     if (await installOfficial(officialExtensionId, 'from the marketplace')) {
       return true;
     }
   } catch (error) {
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `Marketplace install of ${officialExtensionId} failed: ${String(error)}`,
     );
   }
@@ -933,18 +664,18 @@ async function installOfficialIdeExtension(
   // Step 2: install from the .vsix inside the toolkit IDE archive.
   const vsixPath = await findFileWithExtension(ideDirectory, '.vsix');
   if (vsixPath) {
-    outputChannel.appendLine(`Trying to install the official Macle extension from ${vsixPath}...`);
+    state.outputChannel.appendLine(`Trying to install the official Macle extension from ${vsixPath}...`);
     try {
       if (await installOfficial(vscode.Uri.file(vsixPath), 'from the toolkit')) {
         return true;
       }
     } catch (error) {
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `Toolkit VSIX install of ${officialExtensionId} failed: ${String(error)}`,
       );
     }
   } else {
-    outputChannel.appendLine(`No .vsix package found in ${ideDirectory}.`);
+    state.outputChannel.appendLine(`No .vsix package found in ${ideDirectory}.`);
   }
 
   // Step 3: give the user everything needed to install manually.
@@ -1024,7 +755,7 @@ async function resolveWebSimulatorEntry(
 async function ensureWebSimulatorInstalled(context: vscode.ExtensionContext): Promise<string> {
   const existing = await resolveWebSimulatorEntry(context);
   if (existing) {
-    outputChannel.appendLine(`Found Macle Web Simulator at ${existing}`);
+    state.outputChannel.appendLine(`Found Macle Web Simulator at ${existing}`);
     return existing;
   }
 
@@ -1041,7 +772,7 @@ async function ensureWebSimulatorInstalled(context: vscode.ExtensionContext): Pr
   const archivePath = path.join(storagePath, fileName);
   const destinationDir = path.join(storagePath, targetFolder);
 
-  outputChannel.appendLine(`Downloading Macle Web Simulator from ${url}...`);
+  state.outputChannel.appendLine(`Downloading Macle Web Simulator from ${url}...`);
   await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
@@ -1058,7 +789,7 @@ async function ensureWebSimulatorInstalled(context: vscode.ExtensionContext): Pr
         0,
       );
       progress.report({ message: 'Extracting Web Simulator...' });
-      outputChannel.appendLine(`Extracting Web Simulator to ${destinationDir}...`);
+      state.outputChannel.appendLine(`Extracting Web Simulator to ${destinationDir}...`);
       await extractZip(context, archivePath, destinationDir);
     },
   );
@@ -1069,7 +800,7 @@ async function ensureWebSimulatorInstalled(context: vscode.ExtensionContext): Pr
       `Web simulator extracted at ${destinationDir}, but entry point could not be located.`,
     );
   }
-  outputChannel.appendLine(`Macle Web Simulator installed at: ${resolved}`);
+  state.outputChannel.appendLine(`Macle Web Simulator installed at: ${resolved}`);
   return resolved;
 }
 
@@ -1082,9 +813,9 @@ async function openWebSimulator(
     const config = loadToolkitConfig(context);
     const port = config.webSimulator?.port || 30001;
 
-    if (simulatorProcess && simulatorProcess.exitCode === null) {
+    if (state.simulatorProcess && state.simulatorProcess.exitCode === null) {
       const activeUrl = `http://localhost:${port}`;
-      outputChannel.appendLine(`Macle Web Simulator is already running at ${activeUrl}`);
+      state.outputChannel.appendLine(`Macle Web Simulator is already running at ${activeUrl}`);
       presentSimulatorUrl(activeUrl, 'Macle Web Simulator');
       return;
     }
@@ -1092,21 +823,21 @@ async function openWebSimulator(
     const webSourceDir = fs.existsSync(path.join(outputDir, 'app', 'app-config.json'))
       ? path.join(outputDir, 'app')
       : outputDir;
-    outputChannel.show(true);
-    outputChannel.appendLine(`Starting Macle Web Simulator for ${webSourceDir}...`);
-    outputChannel.appendLine(`CLI: ${cliPath}`);
+    state.outputChannel.show(true);
+    state.outputChannel.appendLine(`Starting Macle Web Simulator for ${webSourceDir}...`);
+    state.outputChannel.appendLine(`CLI: ${cliPath}`);
 
     const args = [cliPath, '-s', webSourceDir, '-p', String(port), '-w', '-o'];
     const child = spawn(process.execPath || 'node', args, {
       cwd: path.dirname(cliPath),
       env: process.env,
     });
-    simulatorProcess = child;
+    state.simulatorProcess = child;
 
     let simulatorOpened = false;
     child.stdout?.on('data', (data: Buffer) => {
       const text = data.toString();
-      outputChannel.append(text);
+      state.outputChannel.append(text);
       if (
         !simulatorOpened &&
         (text.includes('Local URL:') || text.includes('Dual-Thread:') || text.includes(`:${port}`))
@@ -1115,27 +846,27 @@ async function openWebSimulator(
         presentSimulatorUrl(`http://localhost:${port}`, 'Macle Web Simulator');
       }
     });
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+    child.stderr?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
 
     child.on('error', (err) => {
-      if (simulatorProcess === child) simulatorProcess = undefined;
-      outputChannel.appendLine(`Failed to launch Web Simulator: ${err.message}`);
+      if (state.simulatorProcess === child) state.simulatorProcess = undefined;
+      state.outputChannel.appendLine(`Failed to launch Web Simulator: ${err.message}`);
       void vscode.window.showErrorMessage(`Failed to launch Web Simulator: ${err.message}`);
     });
 
     child.on('exit', (code) => {
-      if (simulatorProcess === child) simulatorProcess = undefined;
-      outputChannel.appendLine(`Web Simulator server stopped (exit code ${code ?? 0}).`);
+      if (state.simulatorProcess === child) state.simulatorProcess = undefined;
+      state.outputChannel.appendLine(`Web Simulator server stopped (exit code ${code ?? 0}).`);
     });
 
     setTimeout(() => {
-      if (!simulatorOpened && simulatorProcess === child) {
+      if (!simulatorOpened && state.simulatorProcess === child) {
         simulatorOpened = true;
         presentSimulatorUrl(`http://localhost:${port}`, 'Macle Web Simulator');
       }
     }, 1500);
   } catch (error) {
-    outputChannel.appendLine(`Could not start Macle Web Simulator: ${String(error)}`);
+    state.outputChannel.appendLine(`Could not start Macle Web Simulator: ${String(error)}`);
     void vscode.window.showErrorMessage(`Could not start Macle Web Simulator: ${String(error)}`);
   }
 }
@@ -1381,13 +1112,13 @@ async function ensureLinuxSimulatorInstalled(
   const fallbackFileName = linuxConfig?.fileName || 'simulator-linux-v-1.0.1.zip';
   const targetFolder = linuxConfig?.folder || 'simulator-linux';
 
-  outputChannel.appendLine('Checking latest Macle Linux Simulator release...');
+  state.outputChannel.appendLine('Checking latest Macle Linux Simulator release...');
   const { url, fileName, tag } = await resolveLatestLinuxSimulatorArchive(
     fallbackUrl,
     fallbackFileName,
   );
   const targetTag = tag || url.match(/\/tags\/([^/]+)\.zip$/i)?.[1] || 'v-1.0.1';
-  outputChannel.appendLine(`Latest Macle Linux Simulator tag: ${targetTag}`);
+  state.outputChannel.appendLine(`Latest Macle Linux Simulator tag: ${targetTag}`);
 
   const storagePath = context.globalStorageUri.fsPath;
   await fs.promises.mkdir(storagePath, { recursive: true });
@@ -1406,14 +1137,14 @@ async function ensureLinuxSimulatorInstalled(
   }
 
   if (existing && installedTag === targetTag) {
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `Macle Linux Simulator is up to date (${targetTag}) at ${existing.webScript}`,
     );
     await syncSimulatorToOfficialExtension(context, 'linux', existing.dir, false);
     return existing;
   }
 
-  outputChannel.appendLine(`Downloading Macle Linux Simulator (${targetTag}) from ${url}...`);
+  state.outputChannel.appendLine(`Downloading Macle Linux Simulator (${targetTag}) from ${url}...`);
   try {
     await vscode.window.withProgress(
       {
@@ -1431,7 +1162,7 @@ async function ensureLinuxSimulatorInstalled(
           0,
         );
         progress.report({ message: 'Extracting Linux Simulator...' });
-        outputChannel.appendLine(`Extracting Linux Simulator to ${destinationDir}...`);
+        state.outputChannel.appendLine(`Extracting Linux Simulator to ${destinationDir}...`);
         await fs.promises.rm(destinationDir, { recursive: true, force: true });
         await extractZip(context, archivePath, destinationDir);
         await fs.promises.writeFile(tagMarkerPath, targetTag, 'utf8');
@@ -1439,7 +1170,7 @@ async function ensureLinuxSimulatorInstalled(
     );
   } catch (err) {
     if (existing) {
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `Could not download latest Linux Simulator (${String(err)}); using existing installation at ${existing.webScript}`,
       );
       await syncSimulatorToOfficialExtension(context, 'linux', existing.dir, false);
@@ -1473,7 +1204,7 @@ async function ensureLinuxSimulatorInstalled(
     }
   }
 
-  outputChannel.appendLine(`Macle Linux Simulator installed at: ${resolved.webScript}`);
+  state.outputChannel.appendLine(`Macle Linux Simulator installed at: ${resolved.webScript}`);
   return resolved;
 }
 
@@ -1492,11 +1223,11 @@ async function openLinuxSimulator(
     }
 
     const preferredRoot = projectRoot() || outputDir;
-    outputChannel.show(true);
-    outputChannel.appendLine(`Starting Macle desktop simulator...`);
-    outputChannel.appendLine(`Executable: ${sim.executable}`);
-    outputChannel.appendLine(`Source: ${outputDir}`);
-    outputChannel.appendLine(`Root: ${preferredRoot}`);
+    state.outputChannel.show(true);
+    state.outputChannel.appendLine(`Starting Macle desktop simulator...`);
+    state.outputChannel.appendLine(`Executable: ${sim.executable}`);
+    state.outputChannel.appendLine(`Source: ${outputDir}`);
+    state.outputChannel.appendLine(`Root: ${preferredRoot}`);
 
     // Launch with an IPC channel so later builds can refresh the window in
     // place, the same way the official Macle extension drives it.
@@ -1505,19 +1236,19 @@ async function openLinuxSimulator(
       env: desktopSimulatorEnv(),
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     });
-    simulatorProcess = child;
-    child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+    state.simulatorProcess = child;
+    child.stdout?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
+    child.stderr?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
     child.on('error', (err) => {
-      if (simulatorProcess === child) simulatorProcess = undefined;
-      outputChannel.appendLine(`Failed to launch Macle desktop simulator: ${err.message}`);
+      if (state.simulatorProcess === child) state.simulatorProcess = undefined;
+      state.outputChannel.appendLine(`Failed to launch Macle desktop simulator: ${err.message}`);
       void vscode.window.showErrorMessage(
         `Failed to launch Macle desktop simulator: ${err.message}`,
       );
     });
     child.on('exit', (code) => {
-      if (simulatorProcess === child) simulatorProcess = undefined;
-      outputChannel.appendLine(`Macle desktop simulator stopped (exit code ${code ?? 0}).`);
+      if (state.simulatorProcess === child) state.simulatorProcess = undefined;
+      state.outputChannel.appendLine(`Macle desktop simulator stopped (exit code ${code ?? 0}).`);
     });
   } catch (error) {
     await offerWebSimulator(
@@ -1642,12 +1373,12 @@ async function syncSimulatorToOfficialExtension(
         }
       }
     }
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `Automatically synced ${platform} simulator to official Macle extension at ${targetDir}`,
     );
     return true;
   } catch (error) {
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `Could not sync ${platform} simulator to official Macle extension: ${String(error)}`,
     );
     return false;
@@ -1733,12 +1464,12 @@ async function installPlatformSimulator(
 
   const platform = process.platform;
   if (platform === 'linux') {
-    outputChannel.appendLine(`Installing Linux Simulator (v-1.0.0)...`);
+    state.outputChannel.appendLine(`Installing Linux Simulator (v-1.0.0)...`);
     try {
       await ensureLinuxSimulatorInstalled(context);
       return true;
     } catch (err) {
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `Linux Simulator setup notice: ${String(err)}. Falling back to web simulator...`,
       );
       await ensureWebSimulatorInstalled(context);
@@ -1746,14 +1477,14 @@ async function installPlatformSimulator(
     }
   }
   if (platform !== 'darwin' && platform !== 'win32') {
-    outputChannel.appendLine(
+    state.outputChannel.appendLine(
       `No official desktop simulator for ${platform}. Installing Macle Web Simulator as default...`,
     );
     try {
       await ensureWebSimulatorInstalled(context);
       return true;
     } catch (err) {
-      outputChannel.appendLine(`Web Simulator setup failed: ${String(err)}`);
+      state.outputChannel.appendLine(`Web Simulator setup failed: ${String(err)}`);
       return false;
     }
   }
@@ -1847,8 +1578,8 @@ async function prepareToolkit(context: vscode.ExtensionContext): Promise<{
   const config = loadToolkitConfig(context);
   const storagePath = context.globalStorageUri.fsPath;
 
-  outputChannel.appendLine(`Preparing Macle DevToolkit...`);
-  outputChannel.appendLine(`Global storage path: ${storagePath}`);
+  state.outputChannel.appendLine(`Preparing Macle DevToolkit...`);
+  state.outputChannel.appendLine(`Global storage path: ${storagePath}`);
 
   // Honor a user-provided existing toolkit folder (settings or welcome page).
   const localPathSetting = vscode.workspace
@@ -1862,7 +1593,7 @@ async function prepareToolkit(context: vscode.ExtensionContext): Promise<{
     try {
       const stat = await fs.promises.stat(localPath);
       if (stat.isDirectory()) {
-        outputChannel.appendLine(`Using existing Macle toolkit at ${localPath}`);
+        state.outputChannel.appendLine(`Using existing Macle toolkit at ${localPath}`);
         await autoSyncAvailableSimulators(context);
         return {
           toolkitRoot: localPath,
@@ -1883,17 +1614,17 @@ async function prepareToolkit(context: vscode.ExtensionContext): Promise<{
     const stat = await fs.promises.stat(archivePath);
     archiveIsPresent = stat.size > 0 && (await hasZipSignature(archivePath));
     if (archiveIsPresent) {
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `Toolkit archive already cached at ${archivePath} (${stat.size} bytes)`,
       );
     } else if (stat && !(await hasZipSignature(archivePath))) {
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `Toolkit archive at ${archivePath} (${stat.size} bytes) is not a valid ZIP file — deleting and re-downloading.`,
       );
       await fs.promises.rm(archivePath, { force: true });
     }
   } catch {
-    outputChannel.appendLine(`Toolkit archive not found at ${archivePath} — will download.`);
+    state.outputChannel.appendLine(`Toolkit archive not found at ${archivePath} — will download.`);
   }
 
   return vscode.window.withProgress(
@@ -1904,13 +1635,13 @@ async function prepareToolkit(context: vscode.ExtensionContext): Promise<{
     },
     async (progress, token) => {
       let officialExtensionInstalled = false;
-      outputChannel.appendLine(`Starting toolkit setup with progress reporter.`);
+      state.outputChannel.appendLine(`Starting toolkit setup with progress reporter.`);
       if (!archiveIsPresent) {
         const temporaryArchive = `${archivePath}.download`;
         // Keep any existing partial file so the download can resume instead of restarting.
         progress.report({ message: 'Downloading toolkit' });
         try {
-          outputChannel.appendLine(`Downloading toolkit from ${config.download.url}...`);
+          state.outputChannel.appendLine(`Downloading toolkit from ${config.download.url}...`);
           await downloadToolkitFile(
             new URL(config.download.url),
             temporaryArchive,
@@ -1923,25 +1654,25 @@ async function prepareToolkit(context: vscode.ExtensionContext): Promise<{
             token,
           );
           await fs.promises.rename(temporaryArchive, archivePath);
-          outputChannel.appendLine(`Downloaded Macle DevToolkit to ${archivePath}`);
+          state.outputChannel.appendLine(`Downloaded Macle DevToolkit to ${archivePath}`);
         } catch (error) {
           if (token.isCancellationRequested) {
-            outputChannel.appendLine(`Download cancelled by user. Partial file kept for resume.`);
+            state.outputChannel.appendLine(`Download cancelled by user. Partial file kept for resume.`);
             throw new Error('Download cancelled by user.');
           }
-          outputChannel.appendLine(`Download failed: ${String(error)}`);
+          state.outputChannel.appendLine(`Download failed: ${String(error)}`);
           throw error;
         }
       }
 
       if (token.isCancellationRequested) {
-        outputChannel.appendLine(`Setup cancelled by user.`);
+        state.outputChannel.appendLine(`Setup cancelled by user.`);
         throw new Error('Setup cancelled by user.');
       }
 
       const contentsDirectory = path.join(toolkitRoot, config.toolkit.contentsFolder);
       progress.report({ message: 'Extracting toolkit archive' });
-      outputChannel.appendLine(`Extracting toolkit archive to ${contentsDirectory}...`);
+      state.outputChannel.appendLine(`Extracting toolkit archive to ${contentsDirectory}...`);
       await extractZipIfNeeded(context, archivePath, contentsDirectory, config.download.fileName);
 
       const uiArchive = await findNamedEntry(contentsDirectory, config.archives.ui, 'file');
@@ -1993,7 +1724,7 @@ async function prepareToolkit(context: vscode.ExtensionContext): Promise<{
           ideDirectory,
         );
       } else {
-        outputChannel.appendLine(
+        state.outputChannel.appendLine(
           `IDE archive ${config.archives.ide} not found in the toolkit contents — skipping official extension install.`,
         );
       }
@@ -2012,13 +1743,13 @@ async function prepareToolkit(context: vscode.ExtensionContext): Promise<{
 function ensureToolkitInstalled(
   context: vscode.ExtensionContext,
 ): Promise<{ toolkitRoot: string; simulatorInstalled: boolean }> {
-  if (!toolkitInstallPromise) {
-    toolkitInstallPromise = prepareToolkit(context).catch((error) => {
-      toolkitInstallPromise = undefined;
+  if (!state.toolkitInstallPromise) {
+    state.toolkitInstallPromise = prepareToolkit(context).catch((error) => {
+      state.toolkitInstallPromise = undefined;
       throw error;
     });
   }
-  return toolkitInstallPromise;
+  return state.toolkitInstallPromise;
 }
 
 async function offerToolkitRecovery(
@@ -2026,7 +1757,7 @@ async function offerToolkitRecovery(
   error: unknown,
 ): Promise<void> {
   const message = String(error);
-  outputChannel.appendLine(`Toolkit setup failed: ${message}`);
+  state.outputChannel.appendLine(`Toolkit setup failed: ${message}`);
   const corrupted =
     message.includes('not a valid ZIP') ||
     message.includes('corrupted') ||
@@ -2045,7 +1776,7 @@ async function offerToolkitRecovery(
   const toolkitRoot = path.join(storagePath, config.toolkit.storageFolder, config.toolkit.version);
   await fs.promises.rm(toolkitRoot, { recursive: true, force: true });
   await fs.promises.rm(path.join(storagePath, config.download.fileName), { force: true });
-  outputChannel.appendLine('Deleted corrupted toolkit cache. Re-downloading...');
+  state.outputChannel.appendLine('Deleted corrupted toolkit cache. Re-downloading...');
   await ensureToolkitInstalled(context);
 }
 
@@ -2175,7 +1906,7 @@ async function openDesktopSimulator(
         config.platforms.darwin.appName,
       );
       if (fs.existsSync(appPath)) {
-        outputChannel.appendLine(`Launching macOS Desktop Simulator: ${appPath}`);
+        state.outputChannel.appendLine(`Launching macOS Desktop Simulator: ${appPath}`);
         spawn('open', ['-a', appPath, '--args', '-s', outputDir], {
           detached: true,
           stdio: 'ignore',
@@ -2193,7 +1924,7 @@ async function openDesktopSimulator(
         config.platforms.win32.executableName,
       );
       if (fs.existsSync(exePath)) {
-        outputChannel.appendLine(`Launching Windows Desktop Simulator: ${exePath}`);
+        state.outputChannel.appendLine(`Launching Windows Desktop Simulator: ${exePath}`);
         spawn(exePath, ['-s', outputDir], {
           detached: true,
           stdio: 'ignore',
@@ -2215,11 +1946,11 @@ async function openDesktopSimulator(
       }
       const command = config.officialExtension.simulatorCommand;
       await vscode.commands.executeCommand(command);
-      outputChannel.appendLine(`Invoked official Macle extension simulator command (${command}).`);
+      state.outputChannel.appendLine(`Invoked official Macle extension simulator command (${command}).`);
       void vscode.window.showInformationMessage(`Macle DevTools simulator opened for ${outputDir}`);
       return true;
     } catch (err) {
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `Official extension simulator command could not be invoked: ${String(err)}`,
       );
     }
@@ -2233,13 +1964,13 @@ async function openMacleSimulator(
   context: vscode.ExtensionContext,
 ): Promise<void> {
   const platform = process.platform;
-  outputChannel.appendLine(
+  state.outputChannel.appendLine(
     `[Simulator] Opening the Macle desktop simulator (platform: ${platform})...`,
   );
 
-  if (simulatorProcess && simulatorProcess.exitCode === null) {
+  if (state.simulatorProcess && state.simulatorProcess.exitCode === null) {
     requestSimulatorRefresh();
-    outputChannel.appendLine('Macle desktop simulator is already running; refreshed it.');
+    state.outputChannel.appendLine('Macle desktop simulator is already running; refreshed it.');
     return;
   }
 
@@ -2252,10 +1983,10 @@ async function openMacleSimulator(
   try {
     launched = await openDesktopSimulator(outputDir, context);
     if (!launched) {
-      outputChannel.appendLine('No desktop simulator executable is available for this platform.');
+      state.outputChannel.appendLine('No desktop simulator executable is available for this platform.');
     }
   } catch (desktopError) {
-    outputChannel.appendLine(`Desktop simulator error: ${String(desktopError)}`);
+    state.outputChannel.appendLine(`Desktop simulator error: ${String(desktopError)}`);
   }
   if (!launched) {
     await offerWebSimulator(
@@ -2303,21 +2034,21 @@ async function runMacleCompilerOnce(
 
   fs.mkdirSync(debugApp, { recursive: true });
   const args = [...compiler.argsPrefix, '-s', sourceDir, '-t', debugApp, '-d'];
-  outputChannel.appendLine(`Compiling Macle bundle: ${compiler.command} ${args.join(' ')}`);
+  state.outputChannel.appendLine(`Compiling Macle bundle: ${compiler.command} ${args.join(' ')}`);
 
   return await new Promise<boolean>((resolve) => {
     const child = spawn(compiler.command, args, {
       cwd: sourceDir,
       shell: process.platform === 'win32',
     });
-    child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+    child.stdout?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
+    child.stderr?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
     child.on('error', (error) => {
-      outputChannel.appendLine(`Could not start macle-compiler: ${error.message}`);
+      state.outputChannel.appendLine(`Could not start macle-compiler: ${error.message}`);
       resolve(false);
     });
     child.on('exit', (code) => {
-      outputChannel.appendLine(`macle-compiler exited with code ${code ?? 0}`);
+      state.outputChannel.appendLine(`macle-compiler exited with code ${code ?? 0}`);
       resolve(code === 0);
     });
   });
@@ -2329,13 +2060,13 @@ function startCompiledOutputWatcher(
   context: vscode.ExtensionContext,
   openOnFirstBuild = true,
 ): void {
-  if (pureMacleWatcher) {
-    pureMacleWatcher.dispose();
-    pureMacleWatcher = undefined;
+  if (state.pureMacleWatcher) {
+    state.pureMacleWatcher.dispose();
+    state.pureMacleWatcher = undefined;
   }
-  if (pureMacleRebuildTimer) {
-    clearTimeout(pureMacleRebuildTimer);
-    pureMacleRebuildTimer = undefined;
+  if (state.pureMacleRebuildTimer) {
+    clearTimeout(state.pureMacleRebuildTimer);
+    state.pureMacleRebuildTimer = undefined;
   }
 
   autoConfigureMauiIfNeeded(root, context);
@@ -2345,11 +2076,11 @@ function startCompiledOutputWatcher(
 
   const triggerCompile = async () => {
     if (!fs.existsSync(path.join(sourceDir, 'app.json'))) return;
-    if (isPureMacleRebuilding) {
-      pendingPureMacleRebuild = true;
+    if (state.isPureMacleRebuilding) {
+      state.pendingPureMacleRebuild = true;
       return;
     }
-    isPureMacleRebuilding = true;
+    state.isPureMacleRebuilding = true;
     updateStatusBarWatchState(true, true);
     try {
       const ok = await runMacleCompilerOnce(sourceDir, compileApp, context);
@@ -2358,17 +2089,17 @@ function startCompiledOutputWatcher(
         if (!simulatorOpened) {
           simulatorOpened = true;
           await openMacleSimulator(compileRoot, context);
-        } else if (simulatorProcess && simulatorProcess.exitCode === null) {
+        } else if (state.simulatorProcess && state.simulatorProcess.exitCode === null) {
           requestSimulatorRefresh();
         } else {
           notifySimulatorReload();
         }
       }
     } finally {
-      isPureMacleRebuilding = false;
+      state.isPureMacleRebuilding = false;
       updateStatusBarWatchState(true, false);
-      if (pendingPureMacleRebuild) {
-        pendingPureMacleRebuild = false;
+      if (state.pendingPureMacleRebuild) {
+        state.pendingPureMacleRebuild = false;
         void triggerCompile();
       }
     }
@@ -2377,9 +2108,9 @@ function startCompiledOutputWatcher(
   const scheduleCompile = (filePath: string, delayMs = 1000) => {
     const rel = path.relative(sourceDir, filePath);
     if (!rel || rel.startsWith('macle-report') || rel.startsWith('..')) return;
-    if (pureMacleRebuildTimer) clearTimeout(pureMacleRebuildTimer);
-    pureMacleRebuildTimer = setTimeout(() => {
-      pureMacleRebuildTimer = undefined;
+    if (state.pureMacleRebuildTimer) clearTimeout(state.pureMacleRebuildTimer);
+    state.pureMacleRebuildTimer = setTimeout(() => {
+      state.pureMacleRebuildTimer = undefined;
       void triggerCompile();
     }, delayMs);
   };
@@ -2416,14 +2147,14 @@ function startCompiledOutputWatcher(
     ) {
       return;
     }
-    if (pureMacleRebuildTimer) clearTimeout(pureMacleRebuildTimer);
-    pureMacleRebuildTimer = setTimeout(() => {
-      pureMacleRebuildTimer = undefined;
+    if (state.pureMacleRebuildTimer) clearTimeout(state.pureMacleRebuildTimer);
+    state.pureMacleRebuildTimer = setTimeout(() => {
+      state.pureMacleRebuildTimer = undefined;
       void triggerCompile();
     }, 1600);
   });
 
-  pureMacleWatcher = new vscode.Disposable(() => {
+  state.pureMacleWatcher = new vscode.Disposable(() => {
     vsWatcher.dispose();
     nodeWatcher?.close();
     saveListener.dispose();
@@ -2456,23 +2187,23 @@ async function compilePureMacle(
 
   const args = [...compiler.argsPrefix, '-s', root, '-t', compileApp, '-d'];
   if (!isWatchRebuild) {
-    outputChannel.show(true);
+    state.outputChannel.show(true);
   }
-  outputChannel.appendLine(`Starting Macle Compiler (Debug) in ${root}`);
-  outputChannel.appendLine(`Command: ${compiler.command} ${args.join(' ')}`);
-  outputChannel.appendLine(`Target: ${compileApp}`);
+  state.outputChannel.appendLine(`Starting Macle Compiler (Debug) in ${root}`);
+  state.outputChannel.appendLine(`Command: ${compiler.command} ${args.join(' ')}`);
+  state.outputChannel.appendLine(`Target: ${compileApp}`);
 
   const child = spawn(compiler.command, args, {
     cwd: root,
     shell: process.platform === 'win32',
   });
-  buildProcess = child;
+  state.buildProcess = child;
 
-  child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-  child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+  child.stdout?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
+  child.stderr?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
   child.on('error', (error) => {
-    if (buildProcess === child) buildProcess = undefined;
-    outputChannel.appendLine(`Could not start macle-compiler: ${error.message}`);
+    if (state.buildProcess === child) state.buildProcess = undefined;
+    state.outputChannel.appendLine(`Could not start macle-compiler: ${error.message}`);
     if (!isWatchRebuild) {
       void vscode.window.showErrorMessage(`Could not start macle-compiler: ${error.message}`);
     }
@@ -2480,13 +2211,13 @@ async function compilePureMacle(
 
   return new Promise<void>((resolve) => {
     child.on('exit', async (code) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`macle-compiler exited with code ${code ?? 0}`);
+      if (state.buildProcess === child) state.buildProcess = undefined;
+      state.outputChannel.appendLine(`macle-compiler exited with code ${code ?? 0}`);
       if (code === 0) {
         if (isWatchRebuild) {
-          outputChannel.appendLine(`Pure Macle auto-recompiled successfully to ${compileApp}`);
+          state.outputChannel.appendLine(`Pure Macle auto-recompiled successfully to ${compileApp}`);
         } else if (preview) {
-          outputChannel.appendLine(
+          state.outputChannel.appendLine(
             `Pure Macle compilation succeeded. Launching simulator for ${compileRoot}...`,
           );
           void vscode.window.showInformationMessage(
@@ -2505,7 +2236,7 @@ async function compilePureMacle(
           }
         }
       } else {
-        outputChannel.appendLine(
+        state.outputChannel.appendLine(
           `Pure Macle compilation failed (exit code ${code}). Check Macle output channel.`,
         );
         if (!isWatchRebuild) {
@@ -2525,7 +2256,7 @@ async function compileReleaseBuild(context: vscode.ExtensionContext): Promise<vo
     void vscode.window.showErrorMessage('Open a project folder before compiling for Macle.');
     return;
   }
-  if (buildProcess && buildProcess.exitCode === null) {
+  if (state.buildProcess && state.buildProcess.exitCode === null) {
     void vscode.window.showInformationMessage('A Macle build is already running.');
     return;
   }
@@ -2543,26 +2274,26 @@ async function compileReleaseBuild(context: vscode.ExtensionContext): Promise<vo
     fs.mkdirSync(releaseApp, { recursive: true });
 
     const args = [...compiler.argsPrefix, '-s', preferredRoot, '-t', releaseApp];
-    outputChannel.show(true);
-    outputChannel.appendLine(`Starting Macle Compiler (Release) in ${preferredRoot}`);
-    outputChannel.appendLine(`Command: ${compiler.command} ${args.join(' ')}`);
-    outputChannel.appendLine(`Target: ${releaseApp}`);
+    state.outputChannel.show(true);
+    state.outputChannel.appendLine(`Starting Macle Compiler (Release) in ${preferredRoot}`);
+    state.outputChannel.appendLine(`Command: ${compiler.command} ${args.join(' ')}`);
+    state.outputChannel.appendLine(`Target: ${releaseApp}`);
 
     const child = spawn(compiler.command, args, {
       cwd: preferredRoot,
       shell: process.platform === 'win32',
     });
-    buildProcess = child;
-    child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+    state.buildProcess = child;
+    child.stdout?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
+    child.stderr?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
     child.on('error', (error) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`Could not start macle-compiler: ${error.message}`);
+      if (state.buildProcess === child) state.buildProcess = undefined;
+      state.outputChannel.appendLine(`Could not start macle-compiler: ${error.message}`);
       void vscode.window.showErrorMessage(`Could not start macle-compiler: ${error.message}`);
     });
     child.on('exit', (code) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`macle-compiler exited with code ${code ?? 0}`);
+      if (state.buildProcess === child) state.buildProcess = undefined;
+      state.outputChannel.appendLine(`macle-compiler exited with code ${code ?? 0}`);
       if (code === 0) {
         void vscode.window.showInformationMessage(
           `Pure Macle release build succeeded: ${releaseApp}`,
@@ -2587,19 +2318,19 @@ async function compileReleaseBuild(context: vscode.ExtensionContext): Promise<vo
       UNI_OUTPUT_DIR: outputDir,
       NODE_ENV: 'production',
     };
-    outputChannel.show(true);
-    outputChannel.appendLine(`Starting release build in ${preferredRoot}`);
+    state.outputChannel.show(true);
+    state.outputChannel.appendLine(`Starting release build in ${preferredRoot}`);
     const child = spawn(cli.command, [...cli.argsPrefix, 'build', '-p', 'mp-weixin'], {
       cwd: preferredRoot,
       env,
       shell: cli.shell,
     });
-    buildProcess = child;
-    child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+    state.buildProcess = child;
+    child.stdout?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
+    child.stderr?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
     child.on('exit', (code) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`uni CLI exited with code ${code ?? 0}`);
+      if (state.buildProcess === child) state.buildProcess = undefined;
+      state.outputChannel.appendLine(`uni CLI exited with code ${code ?? 0}`);
       if (code === 0) {
         void vscode.window.showInformationMessage(`Build succeeded: ${outputDir}`);
       } else {
@@ -2615,7 +2346,7 @@ async function startBuild(preview: boolean, context: vscode.ExtensionContext): P
     void vscode.window.showErrorMessage('Open a project folder before compiling for Macle.');
     return;
   }
-  if (buildProcess && buildProcess.exitCode === null) {
+  if (state.buildProcess && state.buildProcess.exitCode === null) {
     void vscode.window.showInformationMessage('A Macle development build is already running.');
     return;
   }
@@ -2629,9 +2360,9 @@ async function startBuild(preview: boolean, context: vscode.ExtensionContext): P
   if (framework === 'taro-react') {
     const taroOut = outputDirectory(preferredRoot);
     const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    outputChannel.show(true);
-    outputChannel.appendLine(`Starting Taro Macle build in ${preferredRoot}`);
-    outputChannel.appendLine(`Output: ${taroOut}`);
+    state.outputChannel.show(true);
+    state.outputChannel.appendLine(`Starting Taro Macle build in ${preferredRoot}`);
+    state.outputChannel.appendLine(`Output: ${taroOut}`);
 
     if (preview) {
       startCompiledOutputWatcher(preferredRoot, taroOut, context, true);
@@ -2642,17 +2373,17 @@ async function startBuild(preview: boolean, context: vscode.ExtensionContext): P
       env: { ...process.env, NODE_ENV: 'development' },
       shell: process.platform === 'win32',
     });
-    buildProcess = child;
-    child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-    child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+    state.buildProcess = child;
+    child.stdout?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
+    child.stderr?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
     child.on('error', (error) => {
-      if (buildProcess === child) buildProcess = undefined;
-      outputChannel.appendLine(`Could not start Taro build: ${error.message}`);
+      if (state.buildProcess === child) state.buildProcess = undefined;
+      state.outputChannel.appendLine(`Could not start Taro build: ${error.message}`);
       void vscode.window.showErrorMessage(`Could not start Taro build: ${error.message}`);
     });
     child.on('exit', (code) => {
-      outputChannel.appendLine(`Taro CLI exited with code ${code ?? 0}`);
-      if (buildProcess === child) buildProcess = undefined;
+      state.outputChannel.appendLine(`Taro CLI exited with code ${code ?? 0}`);
+      if (state.buildProcess === child) state.buildProcess = undefined;
     });
     return;
   }
@@ -2718,27 +2449,27 @@ async function startBuild(preview: boolean, context: vscode.ExtensionContext): P
     NODE_ENV: 'development',
   };
   const args = ['-p', 'mp-weixin'];
-  outputChannel.show(true);
-  outputChannel.appendLine(`Starting Macle build in ${root}`);
-  outputChannel.appendLine(`Output: ${outputDir}`);
+  state.outputChannel.show(true);
+  state.outputChannel.appendLine(`Starting Macle build in ${root}`);
+  state.outputChannel.appendLine(`Output: ${outputDir}`);
   const child = spawn(cli.command, [...cli.argsPrefix, ...args], {
     cwd: root,
     env,
     shell: cli.shell,
   });
-  buildProcess = child;
+  state.buildProcess = child;
   let spawnFailed = false;
-  child.stdout?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
-  child.stderr?.on('data', (data: Buffer) => outputChannel.append(data.toString()));
+  child.stdout?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
+  child.stderr?.on('data', (data: Buffer) => state.outputChannel.append(data.toString()));
   child.on('error', (error) => {
     spawnFailed = true;
-    if (buildProcess === child) buildProcess = undefined;
-    outputChannel.appendLine(`Could not start uni CLI: ${error.message}`);
+    if (state.buildProcess === child) state.buildProcess = undefined;
+    state.outputChannel.appendLine(`Could not start uni CLI: ${error.message}`);
     void vscode.window.showErrorMessage(`Could not start the uni CLI: ${error.message}`);
   });
   child.on('exit', (code) => {
-    outputChannel.appendLine(`uni CLI exited with code ${code ?? 0}`);
-    if (buildProcess === child) buildProcess = undefined;
+    state.outputChannel.appendLine(`uni CLI exited with code ${code ?? 0}`);
+    if (state.buildProcess === child) state.buildProcess = undefined;
     if (code !== null && code !== 0) {
       void vscode.window.showErrorMessage(`Macle development build failed (exit code ${code}).`);
     }
@@ -2831,7 +2562,7 @@ function autoConfigureMauiIfNeeded(root: string, context: vscode.ExtensionContex
 
     const result = installMauiLibrary(root, toolkitDist, targetFolder);
     if (result.copiedFiles > 0 || result.configuredPages > 0) {
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `[MAUI] Auto-configured MAUI library from ${toolkitDist}: copied ${result.copiedFiles} file(s), configured ${result.configuredPages} page(s).`,
       );
     }
@@ -2913,39 +2644,39 @@ function outputDirectory(root: string): string {
 
 export function activate(context: vscode.ExtensionContext): void {
   try {
-    outputChannel.appendLine('=== Macle extension activating ===');
+    state.outputChannel.appendLine('=== Macle extension activating ===');
 
     context.subscriptions.push(
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration('macle.toolkit.configFile')) {
           resetToolkitConfigCache();
-          toolkitInstallPromise = undefined;
+          state.toolkitInstallPromise = undefined;
         }
       }),
     );
 
-    outputChannel.appendLine('Registering macle.showWelcomePage command...');
+    state.outputChannel.appendLine('Registering macle.showWelcomePage command...');
 
     // Register the welcome page command immediately so it appears in the Command Palette.
     const showWelcome = vscode.commands.registerCommand('macle.showWelcomePage', async () => {
-      outputChannel.appendLine('macle.showWelcomePage command invoked.');
+      state.outputChannel.appendLine('macle.showWelcomePage command invoked.');
       try {
         await showWelcomePage(
           context,
           async () => {
-            outputChannel.appendLine('Welcome page download callback starting...');
+            state.outputChannel.appendLine('Welcome page download callback starting...');
             await ensureToolkitInstalled(context);
-            outputChannel.appendLine('Welcome page download callback complete.');
+            state.outputChannel.appendLine('Welcome page download callback complete.');
           },
           true,
         );
       } catch (error) {
-        outputChannel.appendLine(`Welcome page error: ${String(error)}`);
+        state.outputChannel.appendLine(`Welcome page error: ${String(error)}`);
         await offerToolkitRecovery(context, error);
       }
     });
     context.subscriptions.push(showWelcome);
-    outputChannel.appendLine('macle.showWelcomePage command registered.');
+    state.outputChannel.appendLine('macle.showWelcomePage command registered.');
 
     // Auto-show welcome page only on first install, extension update, or missing compiler/setup issue.
     setTimeout(async () => {
@@ -2960,13 +2691,13 @@ export function activate(context: vscode.ExtensionContext): void {
       const hasIssue = !hasCompiler && !userSkipped;
 
       if (!isFirstTime && !isUpdate && !hasIssue) {
-        outputChannel.appendLine(
+        state.outputChannel.appendLine(
           'Skipping welcome page auto-show (already configured and up to date).',
         );
         return;
       }
 
-      outputChannel.appendLine(
+      state.outputChannel.appendLine(
         `setTimeout: showing welcome page (firstTime=${isFirstTime}, update=${isUpdate}, issue=${hasIssue})...`,
       );
       try {
@@ -2974,14 +2705,14 @@ export function activate(context: vscode.ExtensionContext): void {
         await showWelcomePage(
           context,
           async () => {
-            outputChannel.appendLine('Welcome page auto-show download callback starting...');
+            state.outputChannel.appendLine('Welcome page auto-show download callback starting...');
             await ensureToolkitInstalled(context);
-            outputChannel.appendLine('Welcome page auto-show download callback complete.');
+            state.outputChannel.appendLine('Welcome page auto-show download callback complete.');
           },
           true,
         );
       } catch (error) {
-        outputChannel.appendLine(`Welcome page auto-show error: ${String(error)}`);
+        state.outputChannel.appendLine(`Welcome page auto-show error: ${String(error)}`);
         await offerToolkitRecovery(context, error);
       }
     }, 1000);
@@ -3085,7 +2816,7 @@ export function activate(context: vscode.ExtensionContext): void {
     statusBar.text = '$(play) Macle Preview';
     statusBar.tooltip = 'Build Pure Macle or uni-app and open in Macle Simulator';
     statusBar.command = 'macle.compileAndPreview';
-    statusBarItem = statusBar;
+    state.statusBarItem = statusBar;
     if (vscode.workspace.workspaceFolders?.length) statusBar.show();
 
     const startWatcherCommand = vscode.commands.registerCommand('macle.startWatcher', () => {
@@ -3100,7 +2831,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
       if (ensureUniMaclePluginInjected(folder.uri.fsPath)) {
-        outputChannel.appendLine(`Ensured Macle Vite plugin is injected in ${folder.uri.fsPath}`);
+        state.outputChannel.appendLine(`Ensured Macle Vite plugin is injected in ${folder.uri.fsPath}`);
       }
     }
 
@@ -3165,21 +2896,21 @@ export function activate(context: vscode.ExtensionContext): void {
       }),
     );
   } catch (error) {
-    outputChannel.appendLine(`Macle extension activation failed: ${String(error)}`);
+    state.outputChannel.appendLine(`Macle extension activation failed: ${String(error)}`);
     void vscode.window.showErrorMessage(`Macle extension activation failed: ${String(error)}`);
   }
 }
 
 export function deactivate(): void {
-  if (pureMacleWatcher) {
-    pureMacleWatcher.dispose();
-    pureMacleWatcher = undefined;
+  if (state.pureMacleWatcher) {
+    state.pureMacleWatcher.dispose();
+    state.pureMacleWatcher = undefined;
   }
-  if (pureMacleRebuildTimer) {
-    clearTimeout(pureMacleRebuildTimer);
-    pureMacleRebuildTimer = undefined;
+  if (state.pureMacleRebuildTimer) {
+    clearTimeout(state.pureMacleRebuildTimer);
+    state.pureMacleRebuildTimer = undefined;
   }
-  if (buildProcess && buildProcess.exitCode === null) buildProcess.kill();
-  if (simulatorProcess && simulatorProcess.exitCode === null) simulatorProcess.kill();
-  outputChannel.dispose();
+  if (state.buildProcess && state.buildProcess.exitCode === null) state.buildProcess.kill();
+  if (state.simulatorProcess && state.simulatorProcess.exitCode === null) state.simulatorProcess.kill();
+  state.outputChannel.dispose();
 }
