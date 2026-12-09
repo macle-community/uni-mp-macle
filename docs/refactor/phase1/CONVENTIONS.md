@@ -21,6 +21,12 @@
 | hbuilderx-plugin | same as core |
 | vscode-macle-uni-mp | `strict` + `noUnusedLocals`, `noUnusedParameters`, `noImplicitOverride`, `noFallthroughCasesInSwitch` (deferred: `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` — tracked in TASKS T8) |
 
+TypeScript *linting* is currently JavaScript-only (see §8): typescript-eslint does not support
+TypeScript 7 yet ([typescript-eslint#10940](https://github.com/typescript-eslint/typescript-eslint/issues/10940))
+and this repo compiles with TypeScript 7.0.2. The strict `tsc` flags above are the TS correctness
+gate until that lands; revisit when typescript-eslint ships TS 7 support or the repo adopts the
+official TS 6 side-by-side setup.
+
 Rules:
 
 - No new `any`. Use `unknown` + narrowing, or the narrowest concrete type. Existing `any` in plugin-hook shims (`MacleVitePlugin[key: string]: any`) stays until phase 3 types the hook surface.
@@ -65,10 +71,11 @@ Rules:
 
 ## 8. Tooling & CI
 
-- `npm run lint` — ESLint (flat config, typescript-eslint; ignores generated/output dirs and fixtures).
-- `npm run format` / repo formatted with Prettier; format changes ship as a single isolated commit listed in `.git-blame-ignore-revs`.
-- `npm run verify` — lint + 4× typecheck + tests + build. **Green at every task boundary** in TASKS.md.
+- `npm run lint` — ESLint (flat config). Covers JavaScript (`bin/`, `scripts/`, `tests/`); TypeScript files are excluded because typescript-eslint does not support TS 7 yet (see §2) — keep the exclusion list in `eslint.config.mjs` accurate.
+- `npm run format` / repo formatted with Prettier (code + config only: Markdown, snippets, fixtures and generated files are excluded via `.prettierignore`); format changes ship as a single isolated commit listed in `.git-blame-ignore-revs`.
+- `npm run verify` — lint + format check + 4× typecheck + tests + build. **Green at every task boundary** in TASKS.md.
 - CI (`.github/workflows/ci.yml`): Node 20/22/24 matrix running `npm run verify` and `npm pack --dry-run`.
+- `.npmrc` pins `legacy-peer-deps=true`: the dev tree once needed typescript-eslint (whose peer range excludes TS 7) alongside TypeScript 7. With that package removed the flag is not strictly required today, but keeping it avoids the next ERESOLVE surprise for contributors; remove it together with the §2 note when TS linting lands.
 - Dev dependencies only in `devDependencies`; nothing added to `files`/runtime deps.
 
 ## 9. Commits

@@ -115,6 +115,15 @@ first four flags now; `noUncheckedIndexedAccess`/`exactOptionalPropertyTypes` ar
 to the T8 split (fix alongside, enable at the end of T8 if the 25 fixes land cleanly, else record
 as phase-2 follow-up).
 
+## Appendix A2 — ESLint scope constraint (T3)
+
+`typescript-eslint` does not support TypeScript 7 (peer `>=4.8.4 <6.1.0`; hard error at runtime:
+"typescript-eslint does not support TS 7.0", upstream tracking typescript-eslint#10940). This repo
+compiles with TypeScript 7.0.2, so ESLint is configured for JavaScript sources only and the
+TypeScript correctness gate is the strict `tsc` flag set (Appendix A). `.npmrc` pins
+`legacy-peer-deps=true` so future dependency additions do not trip the same peer conflict.
+Revisit both when typescript-eslint ships TS 7 support.
+
 ## Appendix B — Where the deferred defects are documented
 
 Full defect analysis with reproduction evidence: conversation audit (2026-12-09); summarized

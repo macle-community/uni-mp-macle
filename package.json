@@ -19,6 +19,10 @@
   "scripts": {
     "test": "node --test tests/*.test.cjs tests/golden/*.test.cjs",
     "test:golden:update": "node tests/golden/update.cjs",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "verify": "npm run lint && npm run format:check && npm run typecheck && npm test && npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.scripts.json --noEmit && tsc -p hbuilderx-plugin/tsconfig.json --noEmit && tsc -p vscode-macle-uni-mp/tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json && npm run build:scripts && npm run build:hbuilderx && npm run build:vscode",
     "build:hbuilderx": "npm --prefix hbuilderx-plugin run build",
@@ -37,11 +41,15 @@
     "vite": ">=3.0.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@jridgewell/trace-mapping": "^0.3.31",
     "@types/babel__core": "^7.20.5",
     "@types/node": "^26.6.6",
     "@types/vscode": "^1.146.0",
     "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
     "typescript": "^7.0.2"
   }
 }

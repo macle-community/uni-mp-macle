@@ -1,0 +1,20 @@
+# Prettier formats code and config only. Markdown and JSONC snippets are deliberately left alone
+# (prose/escape rewriting is noisy and not worth the review burden), and generated, vendored,
+# build-output and golden files are never reformatted.
+lib/
+scripts/lib/
+hbuilderx-plugin/lib/
+vscode-macle-uni-mp/lib/
+dist/
+node_modules/
+src/rules.ts
+index.js
+tests/golden/expected/
+tests/golden/fixtures/
+package-lock.json
+vscode-macle-uni-mp/package-lock.json
+hbuilderx-plugin/package-lock.json
+*.vsix
+*.wasm
+*.md
+*.code-snippets
