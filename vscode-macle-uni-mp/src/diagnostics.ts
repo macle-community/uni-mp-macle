@@ -2,7 +2,10 @@ import * as vscode from 'vscode';
 import { transformSync, type NodePath, type PluginObj, type types as BabelTypes } from '@babel/core';
 import type { ParserPlugin } from '@babel/parser';
 import { getMacleComponentDocUrl } from '../../src/component-docs';
+import { RuleCatalog } from '../../src/rule-catalog';
 import { apis, components } from '../../src/rules';
+
+const ruleCatalog = new RuleCatalog({ apis, components, globalconfig: {}, pageconfig: {} });
 
 type DiagnosticCode = 'unsupported-api' | 'partial-api-field' | 'unsupported-component';
 
@@ -292,7 +295,7 @@ function scanScript(
     if (!resolved) return;
 
     const { apiName, member, args } = resolved;
-    const rule = apis[apiName];
+    const rule = ruleCatalog.getApiRule(apiName);
     if (!rule) return;
 
     const doc = rule.url?.target || rule.url?.original || '';
@@ -331,7 +334,7 @@ function scanScript(
     const resolved = resolveUniApiCall(astPath.node.init, astPath.scope);
     if (!resolved) return;
 
-    const rule = apis[resolved.apiName];
+    const rule = ruleCatalog.getApiRule(resolved.apiName);
     if (rule?.status !== 1) return;
 
     const returnProps = getRulePropsMap(rule.body?.returnValue);
@@ -436,7 +439,7 @@ function scanComponents(
     const expression = /<\s*([A-Za-z][\w.-]*)(?=[\s/>])/g;
     for (const match of source.matchAll(expression)) {
       const componentName = match[1].toLowerCase();
-      const rule = components[componentName];
+      const rule = ruleCatalog.getComponentRule(componentName);
       if (rule?.status !== 2) continue;
       const startOffset = range.start + (match.index ?? 0) + match[0].lastIndexOf(componentName);
       const start = document.positionAt(startOffset);
@@ -468,7 +471,7 @@ export function getDiagnosticDetails(diagnostic: vscode.Diagnostic): DiagnosticD
     return undefined;
   }
   const kind = code === 'unsupported-component' ? 'component' : 'api';
-  const rule = kind === 'api' ? apis[name] : components[name];
+  const rule = kind === 'api' ? ruleCatalog.getApiRule(name) : ruleCatalog.getComponentRule(name);
   if (!rule) return undefined;
   return {
     kind,
