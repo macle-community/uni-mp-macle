@@ -1,13 +1,6 @@
-import fs = require('fs');
-import path = require('path');
-import fsExtra = require('@macle/fs-extra');
-import { transformWxmlToMaml } from './transformers/template';
-import { injectAppMassFixes, transformWxssToMass } from './transformers/style';
-import { transformJsToMacle } from './transformers/script';
-import { MacleReporter } from './reporter';
-import { apis, components, globalconfig, pageconfig } from './rules';
-import { uniMacleH5Plugin, type MacleH5PluginOptions } from './h5';
-import type { RuleSet } from './types';
+import { uniMacleH5Plugin } from './h5';
+import { createMiniProgramPlugin } from './plugin/mp-plugin';
+import type { MaclePluginOptions } from './plugin/options';
 
 export interface MacleVitePlugin {
   name: string;
@@ -15,105 +8,12 @@ export interface MacleVitePlugin {
   [key: string]: any;
 }
 
-interface MaclePluginOptions {
-  es5?: boolean;
-  forceMacleOutDir?: boolean;
-  h5?: MacleH5PluginOptions;
-  isAutoOpenReport?: boolean;
-  lan?: string;
-  rem2rpx?: boolean | number;
-  sourceMaps?: boolean;
-  viewTemplateDir?: string;
-}
-
-const macleRules: RuleSet = { apis, components, globalconfig, pageconfig };
-
-function resolveMacleOutDir(forceMacleOutDir = false): string {
-  if (process.env.UNI_CUSTOM_PLATFORM === 'mp-macle' || forceMacleOutDir) {
-    const mode = process.env.NODE_ENV === 'production' ? 'build' : 'dev';
-    const targetDir = process.env.UNI_OUTPUT_DIR
-      ? process.env.UNI_OUTPUT_DIR.replace(/mp-weixin([\\/]?)$/, 'mp-macle$1')
-      : path.resolve(process.cwd(), `dist/${mode}/mp-macle`);
-
-    process.env.UNI_OUTPUT_DIR = targetDir;
-    return targetDir;
-  }
-  return '';
-}
-
-function transformProjectConfig(rawSource: string, es5Option?: boolean): string {
-  try {
-    const cfg: unknown = JSON.parse(rawSource);
-    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return rawSource;
-
-    const projectConfig = cfg as Record<string, unknown>;
-    const setting =
-      projectConfig.setting && typeof projectConfig.setting === 'object'
-        ? (projectConfig.setting as Record<string, unknown>)
-        : {};
-
-    if (typeof es5Option === 'boolean') {
-      setting.es5 = es5Option;
-      setting.es6 = !es5Option;
-    } else {
-      if (typeof setting.es6 !== 'boolean') setting.es6 = true;
-      if (typeof setting.es5 !== 'boolean') setting.es5 = !setting.es6;
-    }
-
-    projectConfig.setting = setting;
-    return JSON.stringify(projectConfig, null, 2);
-  } catch {
-    return rawSource;
-  }
-}
-
-const STATIC_DIR = 'static';
-
-function moveLeakedWeixinFiles(entryDir: string, resolvedOutDir: string): void {
-  const leakedWeixinDir = resolvedOutDir.replace(/mp-macle([\\/]?)$/, 'mp-weixin$1');
-  if (leakedWeixinDir === resolvedOutDir) return;
-
-  const leakedStaticDir = path.join(leakedWeixinDir, STATIC_DIR);
-  const targetStaticDir = path.join(resolvedOutDir, STATIC_DIR);
-
-  if (fs.existsSync(leakedStaticDir)) {
-    fsExtra.copySync(leakedStaticDir, targetStaticDir, { overwrite: true });
-    fsExtra.removeSync(leakedStaticDir);
-  }
-
-  if (fs.existsSync(leakedWeixinDir)) {
-    for (const entry of fs.readdirSync(leakedWeixinDir)) {
-      const srcEntry = path.join(leakedWeixinDir, entry);
-      const destEntry = path.join(resolvedOutDir, entry);
-      fsExtra.copySync(srcEntry, destEntry, { overwrite: false });
-      fsExtra.removeSync(srcEntry);
-    }
-    if (fs.readdirSync(leakedWeixinDir).length === 0) {
-      fs.rmdirSync(leakedWeixinDir);
-    }
-  }
-
-  const srcStaticDir = path.join(entryDir, STATIC_DIR);
-  if (!fs.existsSync(targetStaticDir) && fs.existsSync(srcStaticDir)) {
-    fsExtra.copySync(srcStaticDir, targetStaticDir, { overwrite: true });
-  }
-}
-
-function renameBundleAsset(
-  bundle: Record<string, any>,
-  oldName: string,
-  newName: string,
-  assetOrChunk: any,
-  transformSource?: (raw: string) => string,
-): void {
-  assetOrChunk.fileName = newName;
-  if (transformSource && 'source' in assetOrChunk) {
-    assetOrChunk.source = transformSource(String(assetOrChunk.source));
-  }
-  bundle[newName] = assetOrChunk;
-  delete bundle[oldName];
-}
-
+/**
+ * Plugin factory. Dispatches to the H5 converter when the build targets a Macle H5 mini program
+ * (env `h5-macle`/`h5`, or `options.h5.forceH5Macle`), otherwise to the mini-program converter.
+ * The `h5` static property (`uniMaclePlugin.h5`) is a public entry point used by tests, the
+ * VS Code extension bundle and consumer vite configs — do not remove.
+ */
 function uniMaclePlugin(userOptions: MaclePluginOptions = {}): MacleVitePlugin {
   if (
     process.env.UNI_CUSTOM_PLATFORM === 'h5-macle' ||
@@ -122,109 +22,7 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): MacleVitePlugin {
   ) {
     return uniMacleH5Plugin(userOptions.h5);
   }
-
-  let entryDir = process.cwd();
-  let resolvedOutDir = resolveMacleOutDir(userOptions.forceMacleOutDir);
-
-  const reporter = new MacleReporter(macleRules, {
-    isAutoOpenReport: userOptions.isAutoOpenReport ?? true,
-    lan: userOptions.lan || 'zh',
-    viewTemplateDir: userOptions.viewTemplateDir,
-  });
-
-  const plugin: MacleVitePlugin = {
-    name: 'vite:uni-mp-macle',
-    enforce: 'post',
-
-    config() {
-      const outDir = resolveMacleOutDir(userOptions.forceMacleOutDir);
-      if (!outDir) return undefined;
-      return {
-        build: {
-          outDir,
-          ...(userOptions.sourceMaps || process.env.UNI_MACLE_SOURCE_MAPS === 'true'
-            ? { sourcemap: true }
-            : {}),
-        },
-        define: {
-          'process.env.UNI_CUSTOM_PLATFORM': JSON.stringify('mp-macle'),
-        },
-      };
-    },
-
-    configResolved(config: any) {
-      entryDir = process.env.UNI_INPUT_DIR || config.root || process.cwd();
-      resolvedOutDir = resolvedOutDir || config.build.outDir;
-    },
-
-    buildStart() {
-      reporter.reset();
-    },
-
-    generateBundle(_outputOptions: any, bundle: Record<string, any>) {
-      for (const [fileName, assetOrChunk] of Object.entries(bundle)) {
-        if (fileName.endsWith('.wxml') && 'source' in assetOrChunk) {
-          const rawWxml = String(assetOrChunk.source);
-          reporter.recordTemplate(fileName, rawWxml);
-          renameBundleAsset(
-            bundle,
-            fileName,
-            fileName.replace(/\.wxml$/, '.maml'),
-            assetOrChunk,
-            transformWxmlToMaml,
-          );
-        } else if (fileName.endsWith('.wxss') && 'source' in assetOrChunk) {
-          reporter.recordStyle(fileName);
-          const isAppWxss = fileName === 'app.wxss';
-          renameBundleAsset(
-            bundle,
-            fileName,
-            fileName.replace(/\.wxss$/, '.mass'),
-            assetOrChunk,
-            (raw) => {
-              const transformed = transformWxssToMass(raw, { rem2rpx: userOptions.rem2rpx });
-              return isAppWxss ? injectAppMassFixes(transformed) : transformed;
-            },
-          );
-        } else if (fileName.endsWith('.wxs')) {
-          renameBundleAsset(
-            bundle,
-            fileName,
-            fileName.replace(/\.wxs$/, '.sjs'),
-            assetOrChunk,
-            (raw) => raw.replace(/\.wxs(?=["'])/g, '.sjs'),
-          );
-        } else if (fileName.endsWith('.js')) {
-          const rawJs =
-            assetOrChunk.type === 'chunk' ? assetOrChunk.code : String(assetOrChunk.source);
-          const { code, calledApis } = transformJsToMacle(rawJs, fileName);
-          if (!fileName.includes('common/vendor.js')) reporter.recordScript(fileName, calledApis);
-          if (assetOrChunk.type === 'chunk') assetOrChunk.code = code;
-          else assetOrChunk.source = code;
-        } else if (fileName === 'project.config.json' && 'source' in assetOrChunk) {
-          assetOrChunk.source = transformProjectConfig(
-            String(assetOrChunk.source),
-            userOptions.es5,
-          );
-        } else if (fileName.endsWith('.json') && 'source' in assetOrChunk) {
-          const rawJson = String(assetOrChunk.source).replace(
-            /"subpackages"\s*:/g,
-            '"subPackages":',
-          );
-          reporter.recordJson(fileName, rawJson);
-          assetOrChunk.source = rawJson;
-        }
-      }
-    },
-
-    async closeBundle() {
-      if (!resolvedOutDir) return;
-      moveLeakedWeixinFiles(entryDir, resolvedOutDir);
-      await reporter.writeReport(entryDir, resolvedOutDir);
-    },
-  };
-
-  return plugin;
+  return createMiniProgramPlugin(userOptions);
 }
 
 uniMaclePlugin.h5 = uniMacleH5Plugin;
