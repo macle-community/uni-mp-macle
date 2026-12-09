@@ -1,308 +1,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MACLE_UI_LIBRARY_COMPONENTS } from '../../../../src/core/rules/component-docs';
+import { createMauiLibraryPlan } from './maui-scanner';
+import {
+  isRecord,
+  isWithin,
+  pageEntries,
+  type MauiCopyResult,
+  type MauiLibraryPlan,
+  type PageEntry,
+  type PagesConfiguration,
+  type PageUpdate,
+} from './maui-tags';
 
-interface PageEntry {
-  path?: unknown;
-  style?: unknown;
-}
+export { createMauiLibraryPlan } from './maui-scanner';
+export type { MauiCopyResult, MauiLibraryPlan } from './maui-tags';
 
-interface PageReference {
-  entry: PageEntry;
-  sourcePath: string;
-}
-
-interface PagesConfiguration {
-  pages?: unknown;
-  subPackages?: unknown;
-  [key: string]: unknown;
-}
-
-interface PageUpdate {
-  sourcePath: string;
-  components: Record<string, string>;
-}
-
-export interface MauiLibraryPlan {
-  kind: 'uni-app' | 'pure-macle';
-  pagesJsonPath: string;
-  outputDirectory: string;
-  updates: PageUpdate[];
-  missingEntries: string[];
-}
-
-export interface MauiCopyResult {
-  copiedFiles: number;
-  skippedConflicts: number;
-  skippedSymlinks: number;
-  configuredPages: number;
-  missingEntries: string[];
-  registrationConflicts: string[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function resolveProjectConfig(root: string): { kind: 'uni-app' | 'pure-macle'; filePath: string } | undefined {
-  for (const candidate of ['pages.json', 'src/pages.json']) {
-    const filePath = path.join(root, candidate);
-    if (fs.existsSync(filePath)) return { kind: 'uni-app', filePath };
+function ensureDirectory(projectRoot: string, directory: string): void {
+  const relative = path.relative(projectRoot, directory);
+  if (!isWithin(projectRoot, directory)) {
+    throw new Error(`Refusing to copy MAUI files outside the project: ${directory}`);
   }
-  const appJsonPath = path.join(root, 'app.json');
-  if (fs.existsSync(appJsonPath)) {
-    return { kind: 'pure-macle', filePath: appJsonPath };
-  }
-  return undefined;
-}
-
-function isWithin(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-}
-
-function collectSubPackagePages(
-  subPackages: unknown,
-  kind: 'uni-app' | 'pure-macle'
-): PageReference[] {
-  if (!Array.isArray(subPackages)) return [];
-  const result: PageReference[] = [];
-  for (const subPackage of subPackages) {
-    if (!isRecord(subPackage) || !Array.isArray(subPackage.pages)) continue;
-    const packageRoot = typeof subPackage.root === 'string' ? subPackage.root : '';
-    for (const entry of subPackage.pages) {
-      if (kind === 'pure-macle' && typeof entry === 'string') {
-        result.push({ entry: { path: entry }, sourcePath: path.posix.join(packageRoot, entry) });
-      } else if (isRecord(entry) && typeof entry.path === 'string') {
-        result.push({ entry: entry as PageEntry, sourcePath: path.posix.join(packageRoot, entry.path) });
+  let current = projectRoot;
+  for (const segment of relative.split(path.sep).filter(Boolean)) {
+    current = path.join(current, segment);
+    if (fs.existsSync(current)) {
+      const stats = fs.lstatSync(current);
+      if (stats.isSymbolicLink() || !stats.isDirectory()) {
+        throw new Error(`MAUI target path contains a non-directory or symbolic link: ${current}`);
       }
+    } else {
+      fs.mkdirSync(current);
     }
   }
-  return result;
-}
-
-function pageEntries(configuration: PagesConfiguration, kind: 'uni-app' | 'pure-macle'): PageReference[] {
-  const result: PageReference[] = [];
-  if (Array.isArray(configuration.pages)) {
-    for (const entry of configuration.pages) {
-      if (kind === 'pure-macle' && typeof entry === 'string') {
-        result.push({ entry: { path: entry }, sourcePath: entry });
-      } else if (isRecord(entry) && typeof entry.path === 'string') {
-        result.push({ entry: entry as PageEntry, sourcePath: entry.path });
-      }
-    }
-  }
-  return [...result, ...collectSubPackagePages(configuration.subPackages, kind)];
-}
-
-function referencedMauiTags(source: string, isRawMarkup = false): Set<string> {
-  const tags = new Set<string>();
-  const expression = /<\/?\s*(maui-[a-z][\w-]*)\b/gi;
-  if (isRawMarkup) {
-    const markup = source
-      .replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\r\n]/g, ' '))
-      .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\r\n]/g, ' '));
-    for (const match of markup.matchAll(expression)) {
-      tags.add(match[1].toLowerCase());
-    }
-    return tags;
-  }
-  const templates = source.matchAll(/<template\b[^>]*>([\s\S]*?)<\/template\s*>/gi);
-  for (const template of templates) {
-    const markup = template[1]
-      .replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\r\n]/g, ' '))
-      .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\r\n]/g, ' '));
-    for (const match of markup.matchAll(expression)) {
-      tags.add(match[1].toLowerCase());
-    }
-  }
-  return tags;
-}
-
-function componentEntryPath(distDirectory: string, tag: string): string | undefined {
-  const component = tag.slice('maui-'.length);
-  const candidates =
-    component === 'row' || component === 'col'
-      ? [`${component}/index`, `layout/${component}/index`, 'layout/index']
-      : [`${component}/index`];
-
-  for (const candidate of candidates) {
-    const basePath = path.resolve(distDirectory, candidate);
-    if (!isWithin(distDirectory, basePath)) continue;
-    for (const extension of ['', '.js', '.json', '.maml', '.wxml']) {
-      if (fs.existsSync(`${basePath}${extension}`)) return candidate;
-    }
-  }
-  return undefined;
-}
-
-function componentEntryFile(distDirectory: string, entryPath: string): string | undefined {
-  for (const extension of ['', '.js', '.json', '.maml', '.wxml']) {
-    const candidate = path.resolve(distDirectory, `${entryPath}${extension}`);
-    if (fs.existsSync(candidate) && fs.lstatSync(candidate).isFile()) return candidate;
-  }
-  return undefined;
-}
-
-function validateLibraryDirectories(
-  projectRoot: string,
-  selectedLibraryDirectory: string,
-  targetFolder: string
-): { selectedDist: string; outputDirectory: string } {
-  const selected = path.resolve(selectedLibraryDirectory);
-  const selectedDist =
-    path.basename(selected).toLowerCase() === 'dist' ? selected : path.join(selected, 'dist');
-  if (
-    !fs.existsSync(selectedDist) ||
-    fs.lstatSync(selectedDist).isSymbolicLink() ||
-    !fs.statSync(selectedDist).isDirectory()
-  ) {
-    throw new Error('The selected folder must contain the MAUI library dist directory (or be dist itself).');
-  }
-
-  const normalizedTarget = targetFolder.trim();
-  if (
-    normalizedTarget.length === 0 ||
-    path.isAbsolute(normalizedTarget) ||
-    normalizedTarget.split(/[\\/]+/).some((part) => part === '..')
-  ) {
-    throw new Error('The MAUI target folder must be a non-empty relative path inside the project.');
-  }
-
-  const outputDirectory = path.resolve(projectRoot, normalizedTarget);
-  if (outputDirectory === path.resolve(projectRoot) || !isWithin(projectRoot, outputDirectory)) {
-    throw new Error('The MAUI target folder must be inside the project.');
-  }
-  if (isWithin(selectedDist, outputDirectory) || isWithin(outputDirectory, selectedDist)) {
-    throw new Error('The selected library dist and target folder must not overlap.');
-  }
-  return { selectedDist, outputDirectory };
-}
-
-function resolvePageSourceFile(
-  projectRoot: string,
-  configRoot: string,
-  sourcePath: string,
-  kind: 'uni-app' | 'pure-macle'
-): string | undefined {
-  const pageSourcePath =
-    kind === 'pure-macle'
-      ? ['.maml', '.wxml']
-          .map((ext) => path.resolve(configRoot, `${sourcePath}${ext}`))
-          .find((candidate) => isWithin(projectRoot, candidate) && fs.existsSync(candidate))
-      : path.resolve(configRoot, `${sourcePath}.vue`);
-  if (!pageSourcePath || !isWithin(projectRoot, pageSourcePath) || !fs.existsSync(pageSourcePath)) {
-    return undefined;
-  }
-  return pageSourcePath;
-}
-
-function resolveCachedEntryPath(
-  selectedDist: string,
-  tag: string,
-  entryPaths: Map<string, string>
-): string | undefined {
-  let entryPath = entryPaths.get(tag);
-  if (!entryPath) {
-    entryPath = componentEntryPath(selectedDist, tag);
-    if (entryPath) entryPaths.set(tag, entryPath);
-  }
-  return entryPath;
-}
-
-function collectRegistrationsForTags(
-  usedTags: Set<string>,
-  selectedDist: string,
-  outputDirectory: string,
-  projectRoot: string,
-  entryPaths: Map<string, string>,
-  missingEntries: Set<string>
-): Record<string, string> {
-  const registrations: Record<string, string> = {};
-  for (const tag of usedTags) {
-    if (!MACLE_UI_LIBRARY_COMPONENTS.includes(tag)) {
-      missingEntries.add(tag);
-      continue;
-    }
-    const entryPath = resolveCachedEntryPath(selectedDist, tag, entryPaths);
-    const sourceEntryFile = entryPath ? componentEntryFile(selectedDist, entryPath) : undefined;
-    if (!entryPath || !sourceEntryFile) {
-      missingEntries.add(tag);
-      continue;
-    }
-    const targetEntryFile = path.resolve(outputDirectory, path.relative(selectedDist, sourceEntryFile));
-    if (
-      fs.existsSync(targetEntryFile) &&
-      (!fs.lstatSync(targetEntryFile).isFile() ||
-        !fs.readFileSync(sourceEntryFile).equals(fs.readFileSync(targetEntryFile)))
-    ) {
-      missingEntries.add(tag);
-      continue;
-    }
-    registrations[tag] = `/${path.posix.join(
-      path.relative(projectRoot, outputDirectory).split(path.sep).join('/'),
-      entryPath
-    )}`;
-  }
-  return registrations;
-}
-
-export function createMauiLibraryPlan(
-  projectRoot: string,
-  selectedLibraryDirectory: string,
-  targetFolder: string
-): MauiLibraryPlan {
-  const { selectedDist, outputDirectory } = validateLibraryDirectories(
-    projectRoot,
-    selectedLibraryDirectory,
-    targetFolder
-  );
-
-  const projectConfig = resolveProjectConfig(projectRoot);
-  if (!projectConfig) {
-    throw new Error('Could not find pages.json (uni-app) or app.json (Pure Macle) in the project.');
-  }
-  const pagesJsonPath = projectConfig.filePath;
-  const configuration: unknown = JSON.parse(fs.readFileSync(pagesJsonPath, 'utf8'));
-  if (!isRecord(configuration)) throw new Error(`${path.basename(pagesJsonPath)} must contain a JSON object.`);
-  const pagesConfiguration = configuration as PagesConfiguration;
-  const configRoot = path.dirname(pagesJsonPath);
-
-  const entryPaths = new Map<string, string>();
-  const missingEntries = new Set<string>();
-  const updates: PageUpdate[] = [];
-
-  for (const page of pageEntries(pagesConfiguration, projectConfig.kind)) {
-    const pageSourcePath = resolvePageSourceFile(projectRoot, configRoot, page.sourcePath, projectConfig.kind);
-    if (!pageSourcePath) continue;
-
-    const usedTags = referencedMauiTags(
-      fs.readFileSync(pageSourcePath, 'utf8'),
-      projectConfig.kind === 'pure-macle'
-    );
-    if (usedTags.size === 0) continue;
-
-    const registrations = collectRegistrationsForTags(
-      usedTags,
-      selectedDist,
-      outputDirectory,
-      projectRoot,
-      entryPaths,
-      missingEntries
-    );
-
-    if (Object.keys(registrations).length > 0) {
-      updates.push({ sourcePath: page.sourcePath, components: registrations });
-    }
-  }
-
-  return {
-    kind: projectConfig.kind,
-    pagesJsonPath,
-    outputDirectory,
-    updates,
-    missingEntries: [...missingEntries].sort(),
-  };
 }
 
 function copyMissingFiles(
@@ -341,25 +70,6 @@ function copyMissingFiles(
   }
 
   return { copiedFiles, skippedConflicts, skippedSymlinks };
-}
-
-function ensureDirectory(projectRoot: string, directory: string): void {
-  const relative = path.relative(projectRoot, directory);
-  if (!isWithin(projectRoot, directory)) {
-    throw new Error(`Refusing to copy MAUI files outside the project: ${directory}`);
-  }
-  let current = projectRoot;
-  for (const segment of relative.split(path.sep).filter(Boolean)) {
-    current = path.join(current, segment);
-    if (fs.existsSync(current)) {
-      const stats = fs.lstatSync(current);
-      if (stats.isSymbolicLink() || !stats.isDirectory()) {
-        throw new Error(`MAUI target path contains a non-directory or symbolic link: ${current}`);
-      }
-    } else {
-      fs.mkdirSync(current);
-    }
-  }
 }
 
 function writeJsonAtomically(filePath: string, value: unknown): void {

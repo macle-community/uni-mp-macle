@@ -30,7 +30,7 @@ export function findOfficialExtensionPath(context: vscode.ExtensionContext): str
         .map((entry) => entry.name)
         .sort()
         .reverse();
-      if (entries.length > 0) {
+      if (entries[0]) {
         return path.join(root, entries[0]);
       }
     } catch {

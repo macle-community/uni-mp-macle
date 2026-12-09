@@ -65,8 +65,9 @@ export function createConditionalDecorations(context: vscode.ExtensionContext): 
       return;
     }
 
-    if (kind === 'else' && stack.length > 0) {
+    if (kind === 'else') {
       const block = stack[stack.length - 1];
+      if (!block) return;
       block.inElse = !block.inElse;
       block.includeForMacle =
         block.parentIncludesMacle && (block.inElse ? !block.condition : block.condition);
@@ -89,7 +90,9 @@ export function createConditionalDecorations(context: vscode.ExtensionContext): 
         /^\s*(?:\/\/|<!--|\/\*)\s*#(?:(ifdef|ifndef)\s+MP-MACLE\b|(else|endif)\b)/
       );
       if (!match) continue;
-      applyDirectiveLine(match[1] ?? match[2], line, stack, editor, macle, other);
+      const directive = match[1] ?? match[2];
+      if (!directive) continue;
+      applyDirectiveLine(directive, line, stack, editor, macle, other);
     }
 
     const finalLine = Math.max(0, editor.document.lineCount - 1);

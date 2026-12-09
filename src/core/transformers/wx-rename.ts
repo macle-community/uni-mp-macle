@@ -83,7 +83,8 @@ function rewriteOptionsProps(
     if (prop.type !== 'ObjectProperty') continue;
     const originalKey = extractOptionPropName(prop);
     if (!originalKey) continue;
-    calledApis[propName].props.push(originalKey);
+    const entry = calledApis[propName];
+    if (entry) entry.props.push(originalKey);
     const replacement = paramRules?.[originalKey];
     if (!replacement) continue;
     if (isIdentifier(prop.key)) prop.key.name = replacement;

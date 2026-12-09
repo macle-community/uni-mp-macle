@@ -1,6 +1,16 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { MACLE_H5_BRIDGE_SCRIPT } from './bridge';
+import {
+  buildH5ConfigPayloads,
+  findJssdkFile,
+  injectHeadScripts,
+  readJsonSafe,
+  resolveH5OutDir,
+  type MacleH5PluginOptions,
+} from './h5-assets';
+
+export type { MacleH5PluginOptions } from './h5-assets';
 
 export interface MacleH5VitePlugin {
   name: string;
@@ -8,69 +18,27 @@ export interface MacleH5VitePlugin {
   [key: string]: unknown;
 }
 
-export interface MacleH5PluginOptions {
-  appid?: string;
-  capsuleTheme?: 'light' | 'dark';
-  forceH5Macle?: boolean;
-  includeVConsole?: boolean;
-  jssdkPath?: string;
-  projectName?: string;
-  vconsolePath?: string;
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 }
 
-function readJsonSafe(filePath: string): Record<string, unknown> | undefined {
-  try {
-    if (!fs.existsSync(filePath)) return undefined;
-    const raw = fs
-      .readFileSync(filePath, 'utf8')
-      .split(/\r?\n/)
-      .filter((line) => !line.trimStart().startsWith('//'))
-      .join('\n');
-    return JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-}
-
-function resolveH5OutDir(forceH5Macle = false): string {
-  if (process.env.UNI_CUSTOM_PLATFORM === 'h5-macle' || forceH5Macle) {
-    const mode = process.env.NODE_ENV === 'production' ? 'build' : 'dev';
-    const targetDir = process.env.UNI_OUTPUT_DIR
-      ? process.env.UNI_OUTPUT_DIR.replace(/h5([\\/]?)$/, 'h5-macle$1')
-      : path.resolve(process.cwd(), `dist/${mode}/h5-macle`);
-    process.env.UNI_OUTPUT_DIR = targetDir;
-    return targetDir;
-  }
-  return '';
-}
-
-function findJssdkFile(entryDir: string, customPath?: string): string | undefined {
-  if (customPath && fs.existsSync(customPath)) return customPath;
-  const candidates = [
-    path.resolve(entryDir, 'src/lib/js-sdk.min.js'),
-    path.resolve(entryDir, 'public/lib/js-sdk.min.js'),
-    path.resolve(process.cwd(), 'node_modules/@macle/jssdk/dist/js-sdk.min.js'),
-    path.resolve(
-      process.cwd(),
-      'DevToolkit_26.6.0/DevToolkit_26.6.0-LG0001/Macle_26.6.0-LG0001_Engine_JSSDK/dist/js-sdk.min.js'
+function resolveH5Metadata(entryDir: string, userOptions: MacleH5PluginOptions) {
+  const manifest =
+    readJsonSafe(path.join(entryDir, 'src/manifest.json')) ??
+    readJsonSafe(path.join(entryDir, 'manifest.json')) ??
+    {};
+  const pagesJson =
+    readJsonSafe(path.join(entryDir, 'src/pages.json')) ??
+    readJsonSafe(path.join(entryDir, 'pages.json')) ??
+    {};
+  const mpWeixinCfg = asRecord(manifest['mp-weixin']);
+  return {
+    appid: String(userOptions.appid || mpWeixinCfg.appid || manifest.appid || `macle_h5_${Date.now()}`),
+    projectName: String(
+      userOptions.projectName || manifest.name || path.basename(entryDir) || 'macle-h5-app'
     ),
-    path.resolve(
-      process.cwd(),
-      '../DevToolkit_26.6.0/DevToolkit_26.6.0-LG0001/Macle_26.6.0-LG0001_Engine_JSSDK/dist/js-sdk.min.js'
-    ),
-  ];
-  return candidates.find((candidate) => fs.existsSync(candidate));
-}
-
-function injectHeadScripts(html: string, scriptPaths: string[]): string {
-  const tags = scriptPaths.map((src) => `    <script src="${src}"></script>`).join('\n');
-  if (/<\/head>/i.test(html)) {
-    return html.replace(/<\/head>/i, `${tags}\n  </head>`);
-  }
-  if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head[^>]*>/i, (m) => `${m}\n${tags}`);
-  }
-  return `${tags}\n${html}`;
+    globalStyle: asRecord(pagesJson.globalStyle),
+  };
 }
 
 export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH5VitePlugin {
@@ -86,12 +54,8 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
       if (!outDir) return undefined;
       return {
         base: './',
-        build: {
-          outDir,
-        },
-        define: {
-          'process.env.UNI_CUSTOM_PLATFORM': JSON.stringify('h5-macle'),
-        },
+        build: { outDir },
+        define: { 'process.env.UNI_CUSTOM_PLATFORM': JSON.stringify('h5-macle') },
       };
     },
 
@@ -104,93 +68,20 @@ export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH
       _outputOptions: unknown,
       bundle: Record<string, { type?: string; fileName?: string; name?: string; source?: unknown }>
     ) {
-      const manifest =
-        readJsonSafe(path.join(entryDir, 'src/manifest.json')) ??
-        readJsonSafe(path.join(entryDir, 'manifest.json')) ??
-        {};
-      const pagesJson =
-        readJsonSafe(path.join(entryDir, 'src/pages.json')) ??
-        readJsonSafe(path.join(entryDir, 'pages.json')) ??
-        {};
-
-      const mpWeixinCfg =
-        manifest['mp-weixin'] && typeof manifest['mp-weixin'] === 'object'
-          ? (manifest['mp-weixin'] as Record<string, unknown>)
-          : {};
-      const appid = String(
-        userOptions.appid || mpWeixinCfg.appid || manifest.appid || `macle_h5_${Date.now()}`
-      );
-      const projectName = String(
-        userOptions.projectName || manifest.name || path.basename(entryDir) || 'macle-h5-app'
-      );
-      const globalStyle =
-        pagesJson.globalStyle && typeof pagesJson.globalStyle === 'object'
-          ? (pagesJson.globalStyle as Record<string, unknown>)
-          : {};
+      const { appid, projectName, globalStyle } = resolveH5Metadata(entryDir, userOptions);
 
       const emitAsset = (fileName: string, source: string): void => {
-        bundle[fileName] = {
-          type: 'asset',
-          fileName,
-          name: path.basename(fileName),
-          source,
-        };
+        bundle[fileName] = { type: 'asset', fileName, name: path.basename(fileName), source };
       };
 
-      emitAsset(
-        'project.config.json',
-        JSON.stringify(
-          {
-            description: 'project config file',
-            appid,
-            compileType: 'miniprogram',
-            projectname: projectName,
-            setting: { es5: true },
-          },
-          null,
-          2
-        )
-      );
-
-      emitAsset(
-        'app-config.json',
-        JSON.stringify(
-          {
-            type: 'legacy',
-            entryPagePath: 'index.html',
-            pages: ['index.html'],
-            page: {},
-            global: {
-              window: {
-                navigationBarBackgroundColor:
-                  globalStyle.navigationBarBackgroundColor || '#ffffff',
-                navigationBarTitleText: globalStyle.navigationBarTitleText || projectName,
-                backgroundTextStyle: globalStyle.backgroundTextStyle || 'light',
-                navigationBarTextStyle: globalStyle.navigationBarTextStyle || 'black',
-                capsuleTheme: userOptions.capsuleTheme || 'light',
-              },
-            },
-          },
-          null,
-          2
-        )
-      );
-
-      emitAsset(
-        '.macle.config.json',
-        JSON.stringify(
-          {
-            buildType: 0,
-            buildCmd: '',
-            buildDist: resolvedOutDir,
-            entryPagePath: 'index.html',
-            appID: appid,
-            isCompile: false,
-          },
-          null,
-          2
-        )
-      );
+      const configs = buildH5ConfigPayloads({
+        appid,
+        projectName,
+        resolvedOutDir,
+        globalStyle,
+        capsuleTheme: userOptions.capsuleTheme,
+      });
+      for (const [fileName, source] of Object.entries(configs)) emitAsset(fileName, source);
 
       const injectedScripts: string[] = [];
       const jssdkFile = findJssdkFile(entryDir, userOptions.jssdkPath);

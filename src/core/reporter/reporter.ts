@@ -6,41 +6,21 @@ import { Parser } from 'htmlparser2';
 import { getMacleComponentDocUrl } from '../rules/component-docs';
 import { RuleCatalog } from '../rules/rule-catalog';
 import type { CalledApis, Rule, RuleSet, TransformRecord } from '../domain/types';
+import {
+  buildReportPayload,
+  formatConsoleReportSummary,
+  getRuleDoc,
+  type JsonTransform,
+  type ReportComponent,
+  type ScriptTransform,
+  type StyleTransform,
+  type TemplateTransform,
+} from './report-formatter';
 
 interface ReporterOptions {
   isAutoOpenReport?: boolean;
   lan?: string;
   viewTemplateDir?: string;
-}
-
-interface ReportComponent {
-  name: string;
-  attrs: string[];
-  doc: string;
-}
-
-interface TemplateTransform extends TransformRecord {
-  type: 'templete';
-}
-
-interface ScriptTransform extends TransformRecord {
-  type: 'jsModular';
-  openData: unknown[];
-}
-
-interface JsonTransform extends TransformRecord {
-  type: 'jsonModular';
-}
-
-interface StyleTransform extends TransformRecord {
-  type: 'wxssModular';
-}
-
-interface ReportSummary {
-  modelAll: number;
-  completely: number;
-  partial: number;
-  notsupport: number;
 }
 
 const UNI_RUNTIME_APIS = new Set([
@@ -51,11 +31,6 @@ const UNI_RUNTIME_APIS = new Set([
   'createSubpackageApp',
   'createIndependentSubpackageApp',
 ]);
-
-function getRuleDoc(rule?: Rule, preferTarget = true): string {
-  if (!rule?.url) return '';
-  return (preferTarget ? rule.url.target || rule.url.original : rule.url.original || rule.url.target) || '';
-}
 
 class MacleReporter {
   private readonly catalog: RuleCatalog;
@@ -272,27 +247,14 @@ class MacleReporter {
   }
 
   async writeReport(entryDir: string, outDir: string): Promise<void> {
-    const concept: ReportSummary = { modelAll: 0, completely: 0, partial: 0, notsupport: 0 };
-
-    for (const item of Object.values(this.transforms)) {
-      concept.modelAll++;
-      if (item.status === 1) concept.completely++;
-      else if (item.status === 2) concept.partial++;
-      else concept.notsupport++;
-    }
-
-    const reportPayload = {
+    const { payload: reportPayload, concept } = buildReportPayload({
       transforms: this.transforms,
       apisLineMap: this.apisLineMap,
-      tableInfo: {
-        项目名称: this.projectName || path.basename(entryDir),
-        项目路径: entryDir,
-        输出路径: outDir,
-        文件数: String(this.fileNum),
-      },
-      opening: {},
-      concept,
-    };
+      projectName: this.projectName,
+      entryDir,
+      outDir,
+      fileNum: this.fileNum,
+    });
 
     const reportRoot = path.join(outDir, 'macle-report', 'report');
     const jsDir = path.join(reportRoot, 'js');
@@ -306,9 +268,7 @@ class MacleReporter {
     const dataJsContent = `window.pageData = ${JSON.stringify(reportPayload)};window.ideLan="${this.lan}";`;
     fs.writeFileSync(dataJsPath, dataJsContent, 'utf8');
 
-    console.log(
-      `[Macle Report] Modules: ${concept.modelAll} | Supported: ${concept.completely} | Partial: ${concept.partial} | Unsupported: ${concept.notsupport}`
-    );
+    console.log(formatConsoleReportSummary(concept));
 
     const indexHtmlPath = path.join(reportRoot, 'index.html');
     if (this.isAutoOpen && !this.hasOpenedBrowser && fs.existsSync(indexHtmlPath)) {

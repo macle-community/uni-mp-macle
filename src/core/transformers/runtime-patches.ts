@@ -155,10 +155,12 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
 
 export function wrapComponentCall(astPath: NodePath<BabelTypes.CallExpression>): boolean {
   const { callee, arguments: args } = astPath.node;
+  const firstArg = args[0];
   if (
     !isIdentifier(callee) ||
     callee.name !== 'Component' ||
     args.length !== 1 ||
+    !firstArg ||
     (astPath.node as unknown as { __macleWrapped?: boolean }).__macleWrapped
   ) {
     return false;
@@ -168,7 +170,7 @@ export function wrapComponentCall(astPath: NodePath<BabelTypes.CallExpression>):
   const wrappedCall: BabelTypes.CallExpression = {
     type: CALL_EXPRESSION_TYPE,
     callee: patchExpr,
-    arguments: [args[0]],
+    arguments: [firstArg],
   };
   (wrappedCall as unknown as { __macleWrapped?: boolean }).__macleWrapped = true;
   astPath.replaceWith(wrappedCall);
@@ -179,7 +181,7 @@ export function wrapComponentCall(astPath: NodePath<BabelTypes.CallExpression>):
 export function prependSelectorQueryPatchIfNeeded(outCode: string): string {
   if (!outCode.includes('createSelectorQuery')) return outCode;
   const strictMatch = outCode.match(/^(['"]use strict['"];?\s*)/);
-  if (strictMatch) {
+  if (strictMatch?.[1]) {
     return strictMatch[1] + MACLE_SQ_PATCH_CODE + '\n' + outCode.slice(strictMatch[1].length);
   }
   return MACLE_SQ_PATCH_CODE + '\n' + outCode;
