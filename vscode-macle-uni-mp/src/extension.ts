@@ -1,10 +1,22 @@
 import { spawn, execSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { createVscodeLogger, createVscodeNotifier } from './adapters/vscode-ports';
+import type { ProcessHandle } from './ports';
+import {
+  findMacleRootUpwards,
+  isMacleAppRoot,
+  outputSignature,
+  waitForOutputChange,
+} from './build/output-watcher-utils';
+import {
+  desktopSimulatorEnv,
+  notifySimulatorReload,
+  requestSimulatorRefresh,
+  syncCompiledAppToComposeDebug,
+} from './simulator/cdp-reloader';
 import {
   downloadToolkitFile,
   extractZip,
@@ -58,68 +70,6 @@ function presentSimulatorUrl(url: string, label = 'Macle Simulator'): void {
   });
 }
 
-function lowestDisplaySocket(directory: string, pattern: RegExp): string | undefined {
-  let names: string[];
-  try {
-    names = fs.readdirSync(directory).filter((name) => pattern.test(name));
-  } catch {
-    return undefined;
-  }
-  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-  const ownedByUser = (name: string): boolean => {
-    try {
-      return uid === undefined || fs.statSync(path.join(directory, name)).uid === uid;
-    } catch {
-      return false;
-    }
-  };
-  names.sort((a, b) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, '')));
-  return names.find(ownedByUser) ?? names[0];
-}
-
-function findXAuthority(runtimeDir: string): string | undefined {
-  try {
-    const sessionCookies = fs
-      .readdirSync(runtimeDir)
-      .filter((name) => name.startsWith('.mutter-Xwaylandauth.'))
-      .map((name) => path.join(runtimeDir, name));
-    return [...sessionCookies, path.join(runtimeDir, 'gdm', 'Xauthority')].find((file) => fs.existsSync(file));
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Environment for the Macle desktop simulator. VS Code exports
- * ELECTRON_RUN_AS_NODE to its children, which makes an Electron binary start
- * as a plain Node process instead of opening its window. The simulator launcher
- * and the simulator itself both switch to browser mode when DISPLAY and
- * WAYLAND_DISPLAY are unset, so a desktop session the editor did not inherit
- * is detected from the X11 socket.
- */
-function desktopSimulatorEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  if (env.DISPLAY || env.WAYLAND_DISPLAY) return env;
-
-  // eslint-disable-next-line sonarjs/publicly-writable-directories -- read-only lookup of X11 display socket
-  const xSocket = lowestDisplaySocket('/tmp/.X11-unix', /^X\d+$/);
-  if (!xSocket) return env;
-  env.DISPLAY = `:${xSocket.slice(1)}`;
-
-  // GNOME keeps the Xwayland cookie in a per-session file instead of ~/.Xauthority.
-  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-  const runtimeDir = process.env.XDG_RUNTIME_DIR || (uid === undefined ? undefined : `/run/user/${uid}`);
-  const xAuthority = runtimeDir && !env.XAUTHORITY ? findXAuthority(runtimeDir) : undefined;
-  if (xAuthority) env.XAUTHORITY = xAuthority;
-  outputChannel.appendLine(`[Simulator] No display was inherited from the editor; using DISPLAY=${env.DISPLAY}.`);
-  return env;
-}
-
-/**
- * The desktop simulator is the only one the extension opens on its own. The
- * browser-based web simulator remains available as an explicit choice.
- */
 async function offerWebSimulator(
   message: string,
   outputDir: string,
@@ -129,100 +79,6 @@ async function offerWebSimulator(
   const choice = await vscode.window.showErrorMessage(message, 'Open Web Simulator');
   if (choice === 'Open Web Simulator') {
     await openWebSimulator(outputDir, context);
-  }
-}
-
-function syncCompiledAppToComposeDebug(compileApp: string, debugApp: string): void {
-  try {
-    if (!fs.existsSync(compileApp) || !fs.existsSync(path.dirname(debugApp))) return;
-    fs.cpSync(compileApp, debugApp, { recursive: true, force: true });
-  } catch (err) {
-    outputChannel.appendLine(`[Macle] Failed to sync compiled app to compose debug dir: ${String(err)}`);
-  }
-}
-
-async function reloadSimulatorViaCdp(ports: number[]): Promise<void> {
-  const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch;
-  const WsCtor = (globalThis as unknown as { WebSocket?: typeof WebSocket }).WebSocket;
-  if (typeof fetchFn !== 'function' || typeof WsCtor !== 'function') return;
-
-  for (const p of ports) {
-    try {
-      const res = await fetchFn(`http://127.0.0.1:${p}/json`, {
-        signal: AbortSignal.timeout(400),
-      });
-      if (!res.ok) continue;
-      const targets = (await res.json()) as Array<{
-        type?: string;
-        webSocketDebuggerUrl?: string;
-      }>;
-      const webview = targets.find((t) => t.type === 'webview' && t.webSocketDebuggerUrl);
-      if (!webview?.webSocketDebuggerUrl) continue;
-
-      await new Promise<void>((resolve) => {
-        const ws = new WsCtor(webview.webSocketDebuggerUrl!);
-        const timer = setTimeout(() => {
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-          resolve();
-        }, 800);
-        ws.onopen = () => {
-          ws.send(
-            JSON.stringify({
-              id: 1,
-              method: 'Page.reload',
-              params: { ignoreCache: true },
-            })
-          );
-        };
-        ws.onmessage = () => {
-          clearTimeout(timer);
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-          resolve();
-        };
-        ws.onerror = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-      });
-    } catch {
-      // port not listening or not a CDP endpoint
-    }
-  }
-}
-
-function requestSimulatorRefresh(): void {
-  if (!simulatorProcess || simulatorProcess.exitCode !== null || !simulatorProcess.connected) return;
-  try {
-    simulatorProcess.send('refresh-simulator');
-  } catch {
-    // ignore a simulator that already closed its channel
-  }
-}
-
-function notifySimulatorReload(port = 30000): void {
-  requestSimulatorRefresh();
-  void reloadSimulatorViaCdp([port, 30002, 30003]);
-  for (const p of [port, 30001, 30002]) {
-    const req = http.request(
-      {
-        hostname: '127.0.0.1',
-        port: p,
-        path: '/api/recompile',
-        method: 'POST',
-        timeout: 1000,
-      },
-      () => { }
-    );
-    req.on('error', () => { });
-    req.end();
   }
 }
 
@@ -297,7 +153,7 @@ async function triggerPureMacleWatchRebuild(
     await compilePureMacle(root, false, context, true);
     const config = loadToolkitConfig(context);
     const port = config.webSimulator?.port || 30001;
-    notifySimulatorReload(port);
+    notifySimulatorReload(simulatorProcess as unknown as ProcessHandle | undefined, port);
   } finally {
     isPureMacleRebuilding = false;
     updateStatusBarWatchState(true, false);
@@ -953,7 +809,7 @@ async function openLinuxSimulator(
     // place, the same way the official Macle extension drives it.
     const child = spawn(sim.executable, ['-s', outputDir, '-r', preferredRoot], {
       cwd: sim.dir,
-      env: desktopSimulatorEnv(),
+      env: desktopSimulatorEnv(logger),
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     });
     simulatorProcess = child;
@@ -1467,25 +1323,6 @@ async function offerToolkitRecovery(context: vscode.ExtensionContext, error: unk
   await ensureToolkitInstalled(context);
 }
 
-function isMacleAppRoot(dir: string): boolean {
-  return (
-    fs.existsSync(path.join(dir, 'src', 'manifest.json')) ||
-    fs.existsSync(path.join(dir, 'project.config.json')) ||
-    fs.existsSync(path.join(dir, 'dist', 'dev', 'mp-macle', 'app.json'))
-  );
-}
-
-function findMacleRootUpwards(startItem: string): string | undefined {
-  let cur = fs.existsSync(startItem) && fs.statSync(startItem).isDirectory() ? startItem : path.dirname(startItem);
-  for (let i = 0; i < 8; i++) {
-    if (isMacleAppRoot(cur)) return cur;
-    const parent = path.dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
-  }
-  return undefined;
-}
-
 function findMacleRootInWorkspace(): string | undefined {
   for (const folder of vscode.workspace.workspaceFolders ?? []) {
     const rootPath = folder.uri.fsPath;
@@ -1519,65 +1356,6 @@ function findMacleProjectRoot(startFilePath?: string): string | undefined {
 
 function projectRoot(): string | undefined {
   return findMacleProjectRoot() ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-}
-
-async function outputSignature(outputDir: string): Promise<string> {
-  const files: string[] = [];
-  const pending = [outputDir];
-  while (pending.length > 0) {
-    const current = pending.pop()!;
-    let entries: fs.Dirent[];
-    try {
-      entries = await fs.promises.readdir(current, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      const fullPath = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        pending.push(fullPath);
-      } else if (entry.isFile()) {
-        try {
-          const stats = await fs.promises.stat(fullPath);
-          files.push(`${path.relative(outputDir, fullPath)}:${stats.size}:${stats.mtimeMs}`);
-        } catch {
-          // A build may replace files while this snapshot is being collected.
-        }
-      }
-    }
-  }
-  return files.sort().join('\n');
-}
-
-function didBuildProcessStop(child: ChildProcess, didFailToSpawn: () => boolean): boolean {
-  if (didFailToSpawn() || child.signalCode !== null) return true;
-  return child.exitCode !== null && child.exitCode !== 0;
-}
-
-async function waitForOutputChange(
-  outputDir: string,
-  before: string,
-  child: ChildProcess,
-  didFailToSpawn: () => boolean,
-  timeoutMs = 300_000
-): Promise<boolean> {
-  const started = Date.now();
-  let lastSignature = '';
-  let stableSince = 0;
-
-  while (Date.now() - started < timeoutMs) {
-    if (didBuildProcessStop(child, didFailToSpawn)) return false;
-    const current = await outputSignature(outputDir);
-    if (current && current !== before) {
-      if (current === lastSignature && Date.now() - stableSince >= 2_000) return true;
-      if (current !== lastSignature) {
-        lastSignature = current;
-        stableSince = Date.now();
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  return false;
 }
 
 async function openDesktopSimulator(
@@ -1658,7 +1436,7 @@ async function openMacleSimulator(
   outputChannel.appendLine(`[Simulator] Opening the Macle desktop simulator (platform: ${platform})...`);
 
   if (simulatorProcess && simulatorProcess.exitCode === null) {
-    requestSimulatorRefresh();
+    requestSimulatorRefresh(simulatorProcess as unknown as ProcessHandle | undefined);
     outputChannel.appendLine('Macle desktop simulator is already running; refreshed it.');
     return;
   }
@@ -1772,14 +1550,14 @@ function startCompiledOutputWatcher(
     try {
       const ok = await runMacleCompilerOnce(sourceDir, compileApp, context);
       if (ok) {
-        syncCompiledAppToComposeDebug(compileApp, debugApp);
+        syncCompiledAppToComposeDebug(compileApp, debugApp, logger);
         if (!simulatorOpened) {
           simulatorOpened = true;
           await openMacleSimulator(compileRoot, context);
         } else if (simulatorProcess && simulatorProcess.exitCode === null) {
-          requestSimulatorRefresh();
+          requestSimulatorRefresh(simulatorProcess as unknown as ProcessHandle | undefined);
         } else {
-          notifySimulatorReload();
+          notifySimulatorReload(simulatorProcess as unknown as ProcessHandle | undefined);
         }
       }
     } finally {
@@ -2192,7 +1970,7 @@ async function startBuild(
     );
     return;
   }
-  syncCompiledAppToComposeDebug(compileApp, debugApp);
+  syncCompiledAppToComposeDebug(compileApp, debugApp, logger);
   await openMacleSimulator(compileRoot, context);
   startCompiledOutputWatcher(root, outputDir, context, false);
 }
