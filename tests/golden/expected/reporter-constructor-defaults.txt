@@ -1,0 +1,4 @@
+class name: MacleReporter
+public methods: recordJson, recordScript, recordStyle, recordTemplate, reset, writeReport
+MacleReporter exported by name: function
+other exports: ["MacleReporter"]

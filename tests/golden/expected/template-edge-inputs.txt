@@ -1,0 +1,71 @@
+## empty string
+input:  ""
+output: ""
+
+## undefined
+input:  "<undefined>"
+output: ""
+
+## null
+input:  null
+output: ""
+
+## number
+input:  42
+output: ""
+
+## plain text
+input:  "hello wx:if"
+output: "hello wx:if"
+
+## less-than in text
+input:  "a < b"
+output: "a < b"
+
+## lone < at end
+input:  "view <"
+output: "view <"
+
+## unclosed tag
+input:  "<view wx:if=\"{{ok}}\""
+output: "<view wx:if=\"{{ok}}\""
+
+## unclosed mustache
+input:  "{{a <view wx:if>"
+output: "{{a <view wx:if>"
+
+## unclosed comment
+input:  "<!-- wx:if"
+output: "<!-- wx:if"
+
+## mustache before directive text
+input:  "{{a}} wx:if"
+output: "{{a}} wx:if"
+
+## already macle
+input:  "<view ma:if=\"{{ok}}\"><sjs module=\"m\" /></view>"
+output: "<view ma:if=\"{{ok}}\"><sjs module=\"m\" /></view>"
+
+## single-quoted attribute
+input:  "<view data-tpl='wx:{{x}}' wx:for=\"{{list}}\">"
+output: "<view data-tpl='wx:{{x}}' ma:for=\"{{list}}\">"
+
+## closing tag with directive
+input:  "</view wx:if>"
+output: "</view ma:if>"
+
+## uppercase directive
+input:  "<view WX:IF=\"{{ok}}\">"
+output: "<view WX:IF=\"{{ok}}\">"
+
+## wx- prefix in tag name
+input:  "<wx-view />"
+output: "<ma-view />"
+
+## directive with empty name
+input:  "<view wx:=\"{{x}}\">"
+output: "<view wx:=\"{{x}}\">"
+
+## multiline tag
+input:  "<view\n  wx:if=\"{{ok}}\"\n  wx:for=\"{{list}}\"\n>"
+output: "<view\n  ma:if=\"{{ok}}\"\n  ma:for=\"{{list}}\"\n>"

@@ -1,0 +1,23 @@
+## collisions: static is overwritten, other entries are skipped
+
+### dist
+dev/
+dev/mp-macle/
+dev/mp-macle/app.js  "existing target app"
+dev/mp-macle/macle-report/
+dev/mp-macle/macle-report/report/
+dev/mp-macle/macle-report/report/js/
+dev/mp-macle/macle-report/report/js/data.js  "window.pageData = {\"transforms\":{},\"apisLineMap\":{},\"tableInfo\":{\"项目名称\":\"project\",\"项目路径\":\"<TMP>/project\",\"输出路径\":\"<TMP>/dist/dev/mp-macle\",\"文件数\":\"0\"},\"opening\":{},\"concept\":{\"modelAll\":0,\"completely\":0,\"partial\":0,\"notsupport\":0}};window.ideLan=\"zh\";"
+dev/mp-macle/nested/
+dev/mp-macle/nested/inner/
+dev/mp-macle/nested/inner/existing.js  "leaked nested new"
+dev/mp-macle/newfile.js  "leaked new file"
+dev/mp-macle/static/
+dev/mp-macle/static/keep.js  "leaked static (wins)"
+dev/mp-macle/static/new.js  "leaked new static"
+
+### project/static
+src.txt  "project static"
+
+### console.log
+[Macle Report] Modules: 0 | Supported: 0 | Partial: 0 | Unsupported: 0

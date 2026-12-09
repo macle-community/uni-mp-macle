@@ -1,0 +1,2 @@
+<view bindtap="{{cell.p}}" catchtouchmove="{{g}}" bind:longpress="{{h}}" bindinput="onInput">x</view>
+<button catch:tap="{{c}}" bindtouchstart="{{ts}}">go</button>

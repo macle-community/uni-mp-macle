@@ -1,0 +1,179 @@
+## empty object | es5 option undefined
+input:  {}
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": true,\n    \"es5\": false\n  }\n}"
+
+## empty object | es5 option true
+input:  {}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": true,\n    \"es6\": false\n  }\n}"
+
+## empty object | es5 option false
+input:  {}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": false,\n    \"es6\": true\n  }\n}"
+
+## setting without es flags | es5 option undefined
+input:  {"appid":"a","setting":{"urlCheck":false}}
+output: project.config.json: "{\n  \"appid\": \"a\",\n  \"setting\": {\n    \"urlCheck\": false,\n    \"es6\": true,\n    \"es5\": false\n  }\n}"
+
+## setting without es flags | es5 option true
+input:  {"appid":"a","setting":{"urlCheck":false}}
+output: project.config.json: "{\n  \"appid\": \"a\",\n  \"setting\": {\n    \"urlCheck\": false,\n    \"es5\": true,\n    \"es6\": false\n  }\n}"
+
+## setting without es flags | es5 option false
+input:  {"appid":"a","setting":{"urlCheck":false}}
+output: project.config.json: "{\n  \"appid\": \"a\",\n  \"setting\": {\n    \"urlCheck\": false,\n    \"es5\": false,\n    \"es6\": true\n  }\n}"
+
+## es6 false | es5 option undefined
+input:  {"setting":{"es6":false}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": false,\n    \"es5\": true\n  }\n}"
+
+## es6 false | es5 option true
+input:  {"setting":{"es6":false}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": false,\n    \"es5\": true\n  }\n}"
+
+## es6 false | es5 option false
+input:  {"setting":{"es6":false}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": true,\n    \"es5\": false\n  }\n}"
+
+## es5 true | es5 option undefined
+input:  {"setting":{"es5":true}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": true,\n    \"es6\": true\n  }\n}"
+
+## es5 true | es5 option true
+input:  {"setting":{"es5":true}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": true,\n    \"es6\": false\n  }\n}"
+
+## es5 true | es5 option false
+input:  {"setting":{"es5":true}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": false,\n    \"es6\": true\n  }\n}"
+
+## both flags set | es5 option undefined
+input:  {"setting":{"es5":true,"es6":true}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": true,\n    \"es6\": true\n  }\n}"
+
+## both flags set | es5 option true
+input:  {"setting":{"es5":true,"es6":true}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": true,\n    \"es6\": false\n  }\n}"
+
+## both flags set | es5 option false
+input:  {"setting":{"es5":true,"es6":true}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": false,\n    \"es6\": true\n  }\n}"
+
+## non-boolean es6 | es5 option undefined
+input:  {"setting":{"es6":"yes"}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": true,\n    \"es5\": false\n  }\n}"
+
+## non-boolean es6 | es5 option true
+input:  {"setting":{"es6":"yes"}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": false,\n    \"es5\": true\n  }\n}"
+
+## non-boolean es6 | es5 option false
+input:  {"setting":{"es6":"yes"}}
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": true,\n    \"es5\": false\n  }\n}"
+
+## null setting | es5 option undefined
+input:  {"setting":null}
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": true,\n    \"es5\": false\n  }\n}"
+
+## null setting | es5 option true
+input:  {"setting":null}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": true,\n    \"es6\": false\n  }\n}"
+
+## null setting | es5 option false
+input:  {"setting":null}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": false,\n    \"es6\": true\n  }\n}"
+
+## array setting | es5 option undefined
+input:  {"setting":[1]}
+output: project.config.json: "{\n  \"setting\": [\n    1\n  ]\n}"
+
+## array setting | es5 option true
+input:  {"setting":[1]}
+output: project.config.json: "{\n  \"setting\": [\n    1\n  ]\n}"
+
+## array setting | es5 option false
+input:  {"setting":[1]}
+output: project.config.json: "{\n  \"setting\": [\n    1\n  ]\n}"
+
+## string setting | es5 option undefined
+input:  {"setting":"x"}
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": true,\n    \"es5\": false\n  }\n}"
+
+## string setting | es5 option true
+input:  {"setting":"x"}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": true,\n    \"es6\": false\n  }\n}"
+
+## string setting | es5 option false
+input:  {"setting":"x"}
+output: project.config.json: "{\n  \"setting\": {\n    \"es5\": false,\n    \"es6\": true\n  }\n}"
+
+## no setting key | es5 option undefined
+input:  {"appid":"a"}
+output: project.config.json: "{\n  \"appid\": \"a\",\n  \"setting\": {\n    \"es6\": true,\n    \"es5\": false\n  }\n}"
+
+## no setting key | es5 option true
+input:  {"appid":"a"}
+output: project.config.json: "{\n  \"appid\": \"a\",\n  \"setting\": {\n    \"es5\": true,\n    \"es6\": false\n  }\n}"
+
+## no setting key | es5 option false
+input:  {"appid":"a"}
+output: project.config.json: "{\n  \"appid\": \"a\",\n  \"setting\": {\n    \"es5\": false,\n    \"es6\": true\n  }\n}"
+
+## array root | es5 option undefined
+input:  [1]
+output: project.config.json: "[1]"
+
+## array root | es5 option true
+input:  [1]
+output: project.config.json: "[1]"
+
+## array root | es5 option false
+input:  [1]
+output: project.config.json: "[1]"
+
+## null root | es5 option undefined
+input:  null
+output: project.config.json: "null"
+
+## null root | es5 option true
+input:  null
+output: project.config.json: "null"
+
+## null root | es5 option false
+input:  null
+output: project.config.json: "null"
+
+## string root | es5 option undefined
+input:  "str"
+output: project.config.json: "\"str\""
+
+## string root | es5 option true
+input:  "str"
+output: project.config.json: "\"str\""
+
+## string root | es5 option false
+input:  "str"
+output: project.config.json: "\"str\""
+
+## number root | es5 option undefined
+input:  3
+output: project.config.json: "3"
+
+## number root | es5 option true
+input:  3
+output: project.config.json: "3"
+
+## number root | es5 option false
+input:  3
+output: project.config.json: "3"
+
+## raw input: invalid json
+input:  "{"
+output: project.config.json: "{"
+
+## raw input: empty string
+input:  ""
+output: project.config.json: ""
+
+## raw input: whitespace json
+input:  "  {\"setting\":{}}  "
+output: project.config.json: "{\n  \"setting\": {\n    \"es6\": true,\n    \"es5\": false\n  }\n}"

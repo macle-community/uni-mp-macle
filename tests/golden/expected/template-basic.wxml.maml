@@ -1,0 +1,6 @@
+<!-- comment mentioning wx:if must stay untouched -->
+<view ma:if="{{ok}}" class="a">text {{x}}</view>
+<block ma:else>else branch</block>
+<view ma:for="{{list}}" ma:for-item="item" ma:key="id">{{item.n}}</view>
+<view ma:elif="{{other}}">elif branch</view>
+<template is="t" data="{{a}}" />

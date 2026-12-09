@@ -1,0 +1,49 @@
+## empty
+input:  ""
+output: "page {\n  height: 100%;\n}\n"
+again:  "page {\n  height: 100%;\n}\n"
+
+## no page rule
+input:  ".a { color: red; }"
+output: "page {\n  height: 100%;\n}\n.a { color: red; }"
+again:  "page {\n  height: 100%;\n}\n.a { color: red; }"
+
+## page rule with height
+input:  "page { height: 100%; }\n.a { color: red; }"
+output: "page { height: 100%; }\n.a { color: red; }"
+again:  "page { height: 100%; }\n.a { color: red; }"
+
+## page rule compact with height
+input:  "page{height:50%}.a{}"
+output: "page{height:50%}.a{}"
+again:  "page{height:50%}.a{}"
+
+## page rule without height
+input:  "page { color: red; }"
+output: "page {\n  height: 100%;\n}\npage { color: red; }"
+again:  "page {\n  height: 100%;\n}\npage { color: red; }"
+
+## page rule inside media query
+input:  "@media (min-width:1px){ page { height: 50% } }\n.a{}"
+output: "@media (min-width:1px){ page { height: 50% } }\n.a{}"
+again:  "@media (min-width:1px){ page { height: 50% } }\n.a{}"
+
+## class containing the word page
+input:  ".page { height: 1px }"
+output: ".page { height: 1px }"
+again:  ".page { height: 1px }"
+
+## selector starting with the word page
+input:  "pageage { height: 1px }"
+output: "page {\n  height: 100%;\n}\npageage { height: 1px }"
+again:  "page {\n  height: 100%;\n}\npageage { height: 1px }"
+
+## extra whitespace in page rule
+input:  "page  {height:1px}"
+output: "page  {height:1px}"
+again:  "page  {height:1px}"
+
+## height mentioned outside the page rule
+input:  "page { color: red; }\n.b { height: 2px }"
+output: "page {\n  height: 100%;\n}\npage { color: red; }\n.b { height: 2px }"
+again:  "page {\n  height: 100%;\n}\npage { color: red; }\n.b { height: 2px }"

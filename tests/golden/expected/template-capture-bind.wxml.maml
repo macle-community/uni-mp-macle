@@ -1,0 +1,1 @@
+<view capture-bindtap="__macle_ev_tap" data-macle-ev-tap="{{fn}}" mut-bindtouchstart="__macle_ev_touchstart" data-macle-ev-touchstart="{{fn2}}" catchtouchmove="__macle_ev_touchmove" data-macle-ev-touchmove="{{fn3}}">x</view>

@@ -1,0 +1,29 @@
+## undefined
+code:      ""
+apis:      {}
+warnings:  []
+
+## null
+code:      ""
+apis:      {}
+warnings:  []
+
+## number
+code:      ""
+apis:      {}
+warnings:  []
+
+## empty string
+code:      ""
+apis:      {}
+warnings:  []
+
+## whitespace only
+code:      ""
+apis:      {}
+warnings:  []
+
+## default filename
+code:      "(function (opts) {\n  var o = Object.assign({}, opts);\n  if (!Array.isArray(o.scopes) || o.scopes.length === 0) {\n    o.scopes = [\"AUTH_BASE\"];\n  }\n  var normalize = function (res) {\n    if (res && typeof res === \"object\") {\n      if (res.authCode && !res.code) res.code = res.authCode;\n      if (res.code && !res.authCode) res.authCode = res.code;\n    }\n    return res;\n  };\n  var origSuccess = o.success;\n  if (typeof origSuccess === \"function\") {\n    o.success = function (res) {\n      return origSuccess.call(this, normalize(res));\n    };\n  }\n  var ret = ma.getAuthCode(o);\n  if (ret && typeof ret.then === \"function\") {\n    return ret.then(normalize);\n  }\n  return ret;\n})({});"
+apis:      {"login":{"props":[],"lines":[1]}}
+warnings:  []

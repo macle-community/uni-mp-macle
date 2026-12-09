@@ -1,0 +1,91 @@
+===== code =====
+(function() {
+  var __g = typeof globalThis !== "undefined" ? globalThis : {};
+  if (typeof ma !== "undefined" && typeof ma.createSelectorQuery === "function" && !__g.__macleSqPatched) {
+    __g.__macleSqPatched = true;
+    var __origCreateSQ = ma.createSelectorQuery;
+    ma.createSelectorQuery = function() {
+      var q = __origCreateSQ.apply(this, arguments);
+      if (q && typeof q.in === "function") {
+        var __origIn = q.in;
+        q.in = function(comp) {
+          var target = comp && comp.$scope ? comp.$scope : comp;
+          if (target && !target.$vm && (target.__maExparserNodeId__ || target.__wxExparserNodeId__)) {
+            return __origIn.call(this, target);
+          }
+          return this;
+        };
+      }
+      return q;
+    };
+  }
+})();
+// Characterization fixture: manager/context-instance tracking (wx.getXManager().method(...)).
+function readIt() {
+  const fs = ma.getFileSystemManager();
+  fs.readFile({
+    filePath: 'a.txt',
+    encoding: 'utf8'
+  });
+  fs.writeFileSync('b.txt', 'x');
+  const rec = ma.getRecorderManager();
+  rec.start({
+    duration: 1000
+  });
+  rec.onStop(() => {});
+  let task = ma.downloadFile({
+    url: 'https://x/y.zip'
+  });
+  task.onProgressUpdate(() => {});
+  const cam = ma.createCameraContext();
+  cam.setZoom({
+    zoom: 2
+  });
+  const vid = ma.createVideoContext('v', this);
+  vid.play();
+  const audio = ma.createAudioContext('a');
+  audio.setSrc('x.mp3');
+  const q = ma.createSelectorQuery();
+  q.select('#a').boundingClientRect();
+  const map = ma.createMapContext('m');
+  map.addMarkers({
+    markers: []
+  });
+  const upd = ma.getUpdateManager();
+  upd.applyUpdate();
+}
+function lookalike() {
+  const fs = {
+    readFile(o) {
+      return o;
+    }
+  };
+  fs.readFile({
+    filePath: 'y'
+  });
+}
+let late;
+function assignLater() {
+  late = ma.getFileSystemManager();
+  late.readdir('x');
+}
+function reassigned() {
+  let t = ma.getRecorderManager();
+  t = {
+    start() {}
+  };
+  t.start({
+    duration: 1
+  });
+}
+const other = makeFs();
+other.readFile({
+  filePath: 'z'
+});
+ma.getRecorderManager().stop();
+
+===== calledApis =====
+{"getFileSystemManager":{"props":[],"lines":[3,30]},"FileSystemManager.readFile":{"props":[],"lines":[4,26]},"FileSystemManager.writeFileSync":{"props":[],"lines":[5]},"getRecorderManager":{"props":[],"lines":[6,34,40]},"RecorderManager.start":{"props":[],"lines":[7,36]},"RecorderManager.onStop":{"props":[],"lines":[8]},"downloadFile":{"props":["url"],"lines":[9]},"DownloadTask.onProgressUpdate":{"props":[],"lines":[10]},"createCameraContext":{"props":[],"lines":[11]},"CameraContext.setZoom":{"props":[],"lines":[12]},"createVideoContext":{"props":[],"lines":[13]},"VideoContext.play":{"props":[],"lines":[14]},"createAudioContext":{"props":[],"lines":[15]},"AudioContext.setSrc":{"props":[],"lines":[16]},"createSelectorQuery":{"props":[],"lines":[17]},"SelectorQuery.select":{"props":[],"lines":[18]},"createMapContext":{"props":[],"lines":[19]},"MapContext.addMarkers":{"props":[],"lines":[20]},"getUpdateManager":{"props":[],"lines":[21]},"UpdateManager.applyUpdate":{"props":[],"lines":[22]}}
+
+===== console.warn =====
+<none>

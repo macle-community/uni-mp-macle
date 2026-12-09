@@ -1,0 +1,21 @@
+## no leaked dir: project static is copied when target static is missing
+
+### dist
+dev/
+dev/mp-macle/
+dev/mp-macle/macle-report/
+dev/mp-macle/macle-report/report/
+dev/mp-macle/macle-report/report/js/
+dev/mp-macle/macle-report/report/js/data.js  "window.pageData = {\"transforms\":{},\"apisLineMap\":{},\"tableInfo\":{\"项目名称\":\"project\",\"项目路径\":\"<TMP>/project\",\"输出路径\":\"<TMP>/dist/dev/mp-macle\",\"文件数\":\"0\"},\"opening\":{},\"concept\":{\"modelAll\":0,\"completely\":0,\"partial\":0,\"notsupport\":0}};window.ideLan=\"zh\";"
+dev/mp-macle/static/
+dev/mp-macle/static/a.txt  "project static a"
+dev/mp-macle/static/nested/
+dev/mp-macle/static/nested/b.txt  "project static b"
+
+### project/static
+a.txt  "project static a"
+nested/
+nested/b.txt  "project static b"
+
+### console.log
+[Macle Report] Modules: 0 | Supported: 0 | Partial: 0 | Unsupported: 0

@@ -1,0 +1,2 @@
+<view wx:if="{{a > b}}">a > b</view>
+<view bindtap="{{x < y ? f : g}}">cmp</view>

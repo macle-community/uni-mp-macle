@@ -1,0 +1,15 @@
+===== code =====
+const = ;
+function ( {
+
+
+===== calledApis =====
+{}
+
+===== console.warn =====
+[uni-mp-macle] Babel skip on script-syntax-error.js: /home/f/nati/macle/uni-mp-macle/script-syntax-error.js: Unexpected token (1:6)
+
+> 1 | const = ;
+    |       ^
+  2 | function ( {
+  3 |

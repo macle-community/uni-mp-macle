@@ -1,0 +1,19 @@
+## non-string input: undefined
+transformWxssToMass: ""
+transformWxmlToMaml: ""
+
+## non-string input: null
+transformWxssToMass: ""
+transformWxmlToMaml: ""
+
+## non-string input: number
+transformWxssToMass: ""
+transformWxmlToMaml: ""
+
+## non-string input: object
+transformWxssToMass: ""
+transformWxmlToMaml: ""
+
+## idempotence: transforming output a second time
+once:  "@import \"./a.mass\";\n.x { padding: 32rpx; }"
+twice: "@import \"./a.mass\";\n.x { padding: 32rpx; }"

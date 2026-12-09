@@ -1,0 +1,2 @@
+<view bindtap="__macle_ev_tap" data-macle-ev-tap="{{cell.p}}" catchtouchmove="__macle_ev_touchmove" data-macle-ev-touchmove="{{g}}" bindlongpress="__macle_ev_longpress" data-macle-ev-longpress="{{h}}" bindinput="onInput">x</view>
+<button catchtap="__macle_ev_tap" data-macle-ev-tap="{{c}}" bindtouchstart="__macle_ev_touchstart" data-macle-ev-touchstart="{{ts}}">go</button>

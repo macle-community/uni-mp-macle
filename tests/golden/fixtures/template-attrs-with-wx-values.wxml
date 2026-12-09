@@ -1,0 +1,2 @@
+<view data-x="wx:1" class="wx-foo" data-wx-path="a.wxml">y</view>
+<text user-select="true" wx:class="{{cls}}">t</text>

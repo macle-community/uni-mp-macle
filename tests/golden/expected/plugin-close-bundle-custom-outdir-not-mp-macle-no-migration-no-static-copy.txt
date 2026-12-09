@@ -1,0 +1,19 @@
+## custom outDir (not mp-macle): no migration, no static copy
+
+### dist
+custom/
+custom/app.js  "existing"
+custom/macle-report/
+custom/macle-report/report/
+custom/macle-report/report/js/
+custom/macle-report/report/js/data.js  "window.pageData = {\"transforms\":{},\"apisLineMap\":{},\"tableInfo\":{\"项目名称\":\"project\",\"项目路径\":\"<TMP>/project\",\"输出路径\":\"<TMP>/dist/custom\",\"文件数\":\"0\"},\"opening\":{},\"concept\":{\"modelAll\":0,\"completely\":0,\"partial\":0,\"notsupport\":0}};window.ideLan=\"zh\";"
+dev/
+dev/mp-weixin/
+dev/mp-weixin/static/
+dev/mp-weixin/static/leaked.js  "leaked static stays"
+
+### project/static
+a.txt  "project static a"
+
+### console.log
+[Macle Report] Modules: 0 | Supported: 0 | Partial: 0 | Unsupported: 0

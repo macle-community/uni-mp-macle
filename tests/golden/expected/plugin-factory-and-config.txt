@@ -1,0 +1,107 @@
+## no Macle env
+options: {}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  <undefined>
+UNI_OUTPUT_DIR after config(): <unset>
+
+## UNI_CUSTOM_PLATFORM=mp-macle, dev
+options: {}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"<REPO>/dist/dev/mp-macle"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "<REPO>/dist/dev/mp-macle"
+
+## UNI_CUSTOM_PLATFORM=mp-macle, production
+options: {}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"<REPO>/dist/build/mp-macle"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "<REPO>/dist/build/mp-macle"
+
+## absolute UNI_OUTPUT_DIR ending in mp-weixin
+options: {}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"/abs/out/mp-macle"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "/abs/out/mp-macle"
+
+## UNI_OUTPUT_DIR with trailing separator
+options: {}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"/abs/out/mp-macle/"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "/abs/out/mp-macle/"
+
+## relative UNI_OUTPUT_DIR not ending in mp-weixin
+options: {}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"custom-out"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "custom-out"
+
+## forceMacleOutDir without env
+options: {"forceMacleOutDir":true}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"<REPO>/dist/dev/mp-macle"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "<REPO>/dist/dev/mp-macle"
+
+## forceMacleOutDir with UNI_OUTPUT_DIR
+options: {"forceMacleOutDir":true}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"/abs/out/mp-macle"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "/abs/out/mp-macle"
+
+## sourceMaps option
+options: {"sourceMaps":true}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"<REPO>/dist/dev/mp-macle","sourcemap":true},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "<REPO>/dist/dev/mp-macle"
+
+## UNI_MACLE_SOURCE_MAPS=true
+options: {}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"<REPO>/dist/dev/mp-macle","sourcemap":true},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "<REPO>/dist/dev/mp-macle"
+
+## UNI_MACLE_SOURCE_MAPS=false with sourceMaps option
+options: {"sourceMaps":true}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  {"build":{"outDir":"<REPO>/dist/dev/mp-macle","sourcemap":true},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"mp-macle\""}}
+UNI_OUTPUT_DIR after config(): "<REPO>/dist/dev/mp-macle"
+
+## UNI_PLATFORM=mp-weixin only
+options: {}
+plugin:  vite:uni-mp-macle (enforce: post, has configResolved: function, has closeBundle: function)
+config:  <undefined>
+UNI_OUTPUT_DIR after config(): <unset>
+
+## UNI_PLATFORM=h5 falls through to the H5 plugin (documented behaviour)
+options: {}
+plugin:  vite:uni-h5-macle (enforce: post, has configResolved: function, has closeBundle: undefined)
+config:  <undefined>
+UNI_OUTPUT_DIR after config(): <unset>
+
+## UNI_CUSTOM_PLATFORM=h5-macle selects the H5 plugin
+options: {}
+plugin:  vite:uni-h5-macle (enforce: post, has configResolved: function, has closeBundle: undefined)
+config:  {"base":"./","build":{"outDir":"<REPO>/dist/dev/h5-macle"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"h5-macle\""}}
+UNI_OUTPUT_DIR after config(): "<REPO>/dist/dev/h5-macle"
+
+## UNI_CUSTOM_PLATFORM=mp-macle wins over UNI_PLATFORM=h5 (checked first)
+options: {}
+plugin:  vite:uni-h5-macle (enforce: post, has configResolved: function, has closeBundle: undefined)
+config:  <undefined>
+UNI_OUTPUT_DIR after config(): <unset>
+
+## h5.forceH5Macle selects the H5 plugin
+options: {"h5":{"forceH5Macle":true}}
+plugin:  vite:uni-h5-macle (enforce: post, has configResolved: function, has closeBundle: undefined)
+config:  {"base":"./","build":{"outDir":"<REPO>/dist/dev/h5-macle"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"h5-macle\""}}
+UNI_OUTPUT_DIR after config(): "<REPO>/dist/dev/h5-macle"
+
+## H5 absolute UNI_OUTPUT_DIR
+options: {}
+plugin:  vite:uni-h5-macle (enforce: post, has configResolved: function, has closeBundle: undefined)
+config:  {"base":"./","build":{"outDir":"/abs/out/h5-macle"},"define":{"process.env.UNI_CUSTOM_PLATFORM":"\"h5-macle\""}}
+UNI_OUTPUT_DIR after config(): "/abs/out/h5-macle"
+
+## static h5 property
+
+typeof uniMaclePlugin.h5: function
+
+default export === factory: n/a (CJS export =)

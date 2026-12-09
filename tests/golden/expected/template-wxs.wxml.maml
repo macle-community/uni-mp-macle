@@ -1,0 +1,6 @@
+<sjs src="./a.sjs" module="m" />
+<include src="./b.maml" />
+<sjs module="n">
+  var sub = require('./c.wxs');
+  module.exports = { sub: sub };
+</sjs>

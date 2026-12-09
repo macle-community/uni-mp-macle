@@ -1,0 +1,427 @@
+===== code =====
+// Characterization fixture: per-call-site API adapters (auth, system info, option sanitising,
+// polyfills) injected around `wx.<api>(...)` calls.
+function cb() {
+  let out;
+  (function (opts) {
+    var o = Object.assign({}, opts);
+    if (!Array.isArray(o.scopes) || o.scopes.length === 0) {
+      o.scopes = ["AUTH_BASE"];
+    }
+    var normalize = function (res) {
+      if (res && typeof res === "object") {
+        if (res.authCode && !res.code) res.code = res.authCode;
+        if (res.code && !res.authCode) res.authCode = res.code;
+      }
+      return res;
+    };
+    var origSuccess = o.success;
+    if (typeof origSuccess === "function") {
+      o.success = function (res) {
+        return origSuccess.call(this, normalize(res));
+      };
+    }
+    var ret = ma.getAuthCode(o);
+    if (ret && typeof ret.then === "function") {
+      return ret.then(normalize);
+    }
+    return ret;
+  })({
+    success(res) {
+      out = res;
+    },
+    fail(e) {
+      out = e;
+    }
+  });
+  return out;
+}
+function pr() {
+  return function (opts) {
+    var o = Object.assign({}, opts);
+    if (!Array.isArray(o.scopes) || o.scopes.length === 0) {
+      o.scopes = ["AUTH_BASE"];
+    }
+    var normalize = function (res) {
+      if (res && typeof res === "object") {
+        if (res.authCode && !res.code) res.code = res.authCode;
+        if (res.code && !res.authCode) res.authCode = res.code;
+      }
+      return res;
+    };
+    var origSuccess = o.success;
+    if (typeof origSuccess === "function") {
+      o.success = function (res) {
+        return origSuccess.call(this, normalize(res));
+      };
+    }
+    var ret = ma.getAuthCode(o);
+    if (ret && typeof ret.then === "function") {
+      return ret.then(normalize);
+    }
+    return ret;
+  }({
+    scopes: ['AUTH_USER']
+  });
+}
+(function (opts) {
+  var o = Object.assign({}, opts);
+  if (!Array.isArray(o.scopes) || o.scopes.length === 0) {
+    o.scopes = ["AUTH_BASE"];
+  }
+  var normalize = function (res) {
+    if (res && typeof res === "object") {
+      if (res.authCode && !res.code) res.code = res.authCode;
+      if (res.code && !res.authCode) res.authCode = res.code;
+    }
+    return res;
+  };
+  var origSuccess = o.success;
+  if (typeof origSuccess === "function") {
+    o.success = function (res) {
+      return origSuccess.call(this, normalize(res));
+    };
+  }
+  var ret = ma.getAuthCode(o);
+  if (ret && typeof ret.then === "function") {
+    return ret.then(normalize);
+  }
+  return ret;
+})();
+function profile() {
+  return function (opts) {
+    var o = Object.assign({}, opts);
+    delete o.lang;
+    delete o.desc;
+    var normalize = function (res) {
+      if (res && typeof res === "object") {
+        var info = res.userInfo && typeof res.userInfo === "object" ? res.userInfo : {};
+        res.userInfo = Object.assign({
+          nickName: "",
+          avatarUrl: "",
+          country: ""
+        }, info);
+      }
+      return res;
+    };
+    var origSuccess = o.success;
+    if (typeof origSuccess === "function") {
+      o.success = function (res) {
+        return origSuccess.call(this, normalize(res));
+      };
+    }
+    var ret = ma.getOpenUserInfo(o);
+    if (ret && typeof ret.then === "function") {
+      return ret.then(normalize);
+    }
+    return ret;
+  }({
+    desc: 'd',
+    lang: 'en',
+    success(r) {
+      return r.userInfo;
+    }
+  });
+}
+const a = function () {
+  var normalize = function (res) {
+    if (!res || typeof res !== "object") return res;
+    if (!res.safeArea) {
+      var top = typeof res.statusBarHeight === "number" ? res.statusBarHeight : 0;
+      var width = typeof res.windowWidth === "number" ? res.windowWidth : typeof res.screenWidth === "number" ? res.screenWidth : 0;
+      var height = typeof res.screenHeight === "number" ? res.screenHeight : typeof res.windowHeight === "number" ? res.windowHeight : 0;
+      res.safeArea = {
+        left: 0,
+        right: width,
+        top: top,
+        bottom: height,
+        width: width,
+        height: Math.max(0, height - top)
+      };
+    }
+    if (!res.platform && typeof res.system === "string") {
+      var sys = res.system.toLowerCase();
+      res.platform = sys.indexOf("ios") >= 0 ? "ios" : sys.indexOf("android") >= 0 ? "android" : "unknown";
+    }
+    return res;
+  };
+  return normalize(ma.getSystemInfoSync());
+}();
+(function (opts) {
+  var normalize = function (res) {
+    if (!res || typeof res !== "object") return res;
+    if (!res.safeArea) {
+      var top = typeof res.statusBarHeight === "number" ? res.statusBarHeight : 0;
+      var width = typeof res.windowWidth === "number" ? res.windowWidth : typeof res.screenWidth === "number" ? res.screenWidth : 0;
+      var height = typeof res.screenHeight === "number" ? res.screenHeight : typeof res.windowHeight === "number" ? res.windowHeight : 0;
+      res.safeArea = {
+        left: 0,
+        right: width,
+        top: top,
+        bottom: height,
+        width: width,
+        height: Math.max(0, height - top)
+      };
+    }
+    if (!res.platform && typeof res.system === "string") {
+      var sys = res.system.toLowerCase();
+      res.platform = sys.indexOf("ios") >= 0 ? "ios" : sys.indexOf("android") >= 0 ? "android" : "unknown";
+    }
+    return res;
+  };
+  var o = Object.assign({}, opts);
+  var origSuccess = o.success;
+  if (typeof origSuccess === "function") {
+    o.success = function (res) {
+      return origSuccess.call(this, normalize(res));
+    };
+  }
+  var ret = ma.getSystemInfo(o);
+  if (ret && typeof ret.then === "function") {
+    return ret.then(normalize);
+  }
+  return ret;
+})({
+  success(r) {
+    console.log(r.safeArea);
+  }
+});
+const dec = function (base64) {
+  if (typeof ma !== "undefined" && typeof ma.base64ToArrayBuffer === "function") {
+    return ma.base64ToArrayBuffer(base64);
+  }
+  var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var str = String(base64 || "").replace(/[^A-Za-z0-9+/]/g, "");
+  var len = str.length;
+  var byteLen = Math.floor(len * 3 / 4);
+  var bytes = new Uint8Array(Math.max(0, byteLen));
+  var p = 0;
+  for (var i = 0; i < len; i += 4) {
+    var e1 = chars.indexOf(str.charAt(i));
+    var e2 = chars.indexOf(str.charAt(i + 1));
+    var e3 = chars.indexOf(str.charAt(i + 2));
+    var e4 = chars.indexOf(str.charAt(i + 3));
+    var n = e1 << 18 | e2 << 12 | (e3 & 63) << 6 | e4 & 63;
+    if (p < byteLen) bytes[p++] = n >> 16 & 255;
+    if (p < byteLen) bytes[p++] = n >> 8 & 255;
+    if (p < byteLen) bytes[p++] = n & 255;
+  }
+  return bytes.buffer;
+}('SGVsbG8=');
+const enc = function (buffer) {
+  if (typeof ma !== "undefined" && typeof ma.arrayBufferToBase64 === "function") {
+    return ma.arrayBufferToBase64(buffer);
+  }
+  var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var bytes = buffer instanceof Uint8Array ? buffer : ArrayBuffer.isView(buffer) ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength) : new Uint8Array(buffer || 0);
+  var out = "";
+  for (var i = 0; i < bytes.length; i += 3) {
+    var b1 = bytes[i];
+    var b2 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    var b3 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    var n = b1 << 16 | b2 << 8 | b3;
+    out += chars.charAt(n >> 18 & 63);
+    out += chars.charAt(n >> 12 & 63);
+    out += i + 1 < bytes.length ? chars.charAt(n >> 6 & 63) : "=";
+    out += i + 2 < bytes.length ? chars.charAt(n & 63) : "=";
+  }
+  return out;
+}(dec);
+(function (cb) {
+  if (typeof ma !== "undefined" && typeof ma.nextTick === "function") {
+    return ma.nextTick(cb);
+  }
+  if (typeof cb !== "function") return;
+  if (typeof Promise === "function") {
+    return Promise.resolve().then(cb);
+  }
+  return setTimeout(cb, 0);
+})(() => {
+  ticked = true;
+});
+const can = function (schema) {
+  if (typeof ma !== "undefined" && typeof ma.canIUse === "function") {
+    return ma.canIUse(schema);
+  }
+  return false;
+}('button.open-type.getUserInfo');
+(function (opts) {
+  if (typeof ma !== "undefined" && typeof ma.vibrateShort === "function") {
+    return ma.vibrateShort(opts);
+  }
+  var res = {
+    errMsg: "vibrateShort:ok"
+  };
+  if (opts && typeof opts.success === "function") opts.success(res);
+  if (opts && typeof opts.complete === "function") opts.complete(res);
+  return typeof Promise === "function" ? Promise.resolve(res) : undefined;
+})({
+  type: 'light'
+});
+(function (opts) {
+  if (typeof ma !== "undefined" && typeof ma.vibrateLong === "function") {
+    return ma.vibrateLong(opts);
+  }
+  var res = {
+    errMsg: "vibrateLong:ok"
+  };
+  if (opts && typeof opts.success === "function") opts.success(res);
+  if (opts && typeof opts.complete === "function") opts.complete(res);
+  return typeof Promise === "function" ? Promise.resolve(res) : undefined;
+})({});
+(function (eventName, data) {
+  if (typeof ma !== "undefined" && typeof ma.reportAnalytics === "function") {
+    return ma.reportAnalytics(eventName, data);
+  }
+  if (typeof ma !== "undefined" && typeof ma.reportEvent === "function") {
+    return ma.reportEvent({
+      eventId: String(eventName || ""),
+      data: data || {}
+    });
+  }
+})('purchase', {
+  amount: 10
+});
+(function (opts) {
+  if (!opts || typeof opts !== "object") {
+    return ma.request(opts);
+  }
+  var o = Object.assign({}, opts);
+  delete o["responseType"];
+  delete o["enableHttp2"];
+  delete o["enableQuic"];
+  delete o["enableCache"];
+  delete o["enableHttpDNS"];
+  delete o["httpDNSServiceId"];
+  delete o["enableChunked"];
+  delete o["forceCellularNetwork"];
+  delete o["useHighPerformanceMode"];
+  delete o["enableProfile"];
+  delete o["redirect"];
+  return ma.request(o);
+})({
+  url: 'https://example.com',
+  enableHttp2: true,
+  enableCache: true,
+  method: 'GET',
+  responseType: 'text'
+});
+(function (opts) {
+  if (!opts || typeof opts !== "object") {
+    return ma.navigateTo(opts);
+  }
+  var o = Object.assign({}, opts);
+  delete o["routeType"];
+  return ma.navigateTo(o);
+})({
+  url: '/pages/a/index',
+  routeType: 'x'
+});
+(function (opts) {
+  if (!opts || typeof opts !== "object") {
+    return ma.showModal(opts);
+  }
+  var o = Object.assign({}, opts);
+  delete o["placeholderText"];
+  return ma.showModal(o);
+})({
+  title: 't',
+  placeholderText: 'p'
+});
+(function (opts) {
+  if (!opts || typeof opts !== "object") {
+    return ma.compressImage(opts);
+  }
+  var o = Object.assign({}, opts);
+  delete o["compressedWidth"];
+  delete o["compressedHeight"];
+  return ma.compressImage(o);
+})({
+  src: 'a.png',
+  compressedWidth: 10,
+  compressedHeight: 10
+});
+(function (opts) {
+  if (!opts || typeof opts !== "object") {
+    return ma.getLocation(opts);
+  }
+  var o = Object.assign({}, opts);
+  delete o["altitude"];
+  delete o["isHighAccuracy"];
+  delete o["highAccuracyExpireTime"];
+  return ma.getLocation(o);
+})({
+  type: 'wgs84',
+  altitude: true,
+  isHighAccuracy: true,
+  highAccuracyExpireTime: 3000
+});
+const opts = {
+  enableHttp2: true
+};
+(function (opts) {
+  if (!opts || typeof opts !== "object") {
+    return ma.request(opts);
+  }
+  var o = Object.assign({}, opts);
+  delete o["responseType"];
+  delete o["enableHttp2"];
+  delete o["enableQuic"];
+  delete o["enableCache"];
+  delete o["enableHttpDNS"];
+  delete o["httpDNSServiceId"];
+  delete o["enableChunked"];
+  delete o["forceCellularNetwork"];
+  delete o["useHighPerformanceMode"];
+  delete o["enableProfile"];
+  delete o["redirect"];
+  return ma.request(o);
+})(opts);
+(function (opts) {
+  if (!opts || typeof opts !== "object") {
+    return ma.request(opts);
+  }
+  var o = Object.assign({}, opts);
+  delete o["responseType"];
+  delete o["enableHttp2"];
+  delete o["enableQuic"];
+  delete o["enableCache"];
+  delete o["enableHttpDNS"];
+  delete o["httpDNSServiceId"];
+  delete o["enableChunked"];
+  delete o["forceCellularNetwork"];
+  delete o["useHighPerformanceMode"];
+  delete o["enableProfile"];
+  delete o["redirect"];
+  return ma.request(o);
+})(getOpts());
+(function (opts) {
+  var o = Object.assign({}, opts);
+  if (!Array.isArray(o.scopes) || o.scopes.length === 0) {
+    o.scopes = ["AUTH_BASE"];
+  }
+  var normalize = function (res) {
+    if (res && typeof res === "object") {
+      if (res.authCode && !res.code) res.code = res.authCode;
+      if (res.code && !res.authCode) res.authCode = res.code;
+    }
+    return res;
+  };
+  var origSuccess = o.success;
+  if (typeof origSuccess === "function") {
+    o.success = function (res) {
+      return origSuccess.call(this, normalize(res));
+    };
+  }
+  var ret = ma.getAuthCode(o);
+  if (ret && typeof ret.then === "function") {
+    return ret.then(normalize);
+  }
+  return ret;
+})({});
+
+===== calledApis =====
+{"login":{"props":["scopes"],"lines":[5,9,11,32]},"getUserProfile":{"props":["desc","lang"],"lines":[13]},"getSystemInfoSync":{"props":[],"lines":[15]},"getSystemInfo":{"props":[],"lines":[16]},"base64ToArrayBuffer":{"props":[],"lines":[17]},"arrayBufferToBase64":{"props":[],"lines":[18]},"nextTick":{"props":[],"lines":[19]},"canIUse":{"props":[],"lines":[20]},"vibrateShort":{"props":["type"],"lines":[21]},"vibrateLong":{"props":[],"lines":[22]},"reportAnalytics":{"props":[],"lines":[23]},"request":{"props":["url","enableHttp2","enableCache","method","responseType"],"lines":[24,30,31]},"navigateTo":{"props":["url","routeType"],"lines":[25]},"showModal":{"props":["title","placeholderText"],"lines":[26]},"compressImage":{"props":["src","compressedWidth","compressedHeight"],"lines":[27]},"getLocation":{"props":["type","altitude","isHighAccuracy","highAccuracyExpireTime"],"lines":[28]}}
+
+===== console.warn =====
+<none>

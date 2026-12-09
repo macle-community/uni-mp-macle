@@ -1,0 +1,33 @@
+===== code =====
+'use strict';
+
+(function() {
+  var __g = typeof globalThis !== "undefined" ? globalThis : {};
+  if (typeof ma !== "undefined" && typeof ma.createSelectorQuery === "function" && !__g.__macleSqPatched) {
+    __g.__macleSqPatched = true;
+    var __origCreateSQ = ma.createSelectorQuery;
+    ma.createSelectorQuery = function() {
+      var q = __origCreateSQ.apply(this, arguments);
+      if (q && typeof q.in === "function") {
+        var __origIn = q.in;
+        q.in = function(comp) {
+          var target = comp && comp.$scope ? comp.$scope : comp;
+          if (target && !target.$vm && (target.__maExparserNodeId__ || target.__wxExparserNodeId__)) {
+            return __origIn.call(this, target);
+          }
+          return this;
+        };
+      }
+      return q;
+    };
+  }
+})();
+// The patch is inserted after the "use strict" directive prologue.
+const q = ma.createSelectorQuery();
+module.exports = q.select('#b');
+
+===== calledApis =====
+{}
+
+===== console.warn =====
+<none>

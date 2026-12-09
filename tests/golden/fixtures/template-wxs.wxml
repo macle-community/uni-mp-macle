@@ -1,0 +1,6 @@
+<wxs src="./a.wxs" module="m" />
+<include src="./b.wxml" />
+<wxs module="n">
+  var sub = require('./c.wxs');
+  module.exports = { sub: sub };
+</wxs>

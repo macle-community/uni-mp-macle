@@ -1,0 +1,1 @@
+<view capture-bind:tap="{{fn}}" mut-bind:touchstart="{{fn2}}" catch:touchmove="{{fn3}}">x</view>

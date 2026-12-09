@@ -1,0 +1,16 @@
+## vendor viewer template is copied into the report root
+
+### dist
+dev/
+dev/mp-macle/
+dev/mp-macle/macle-report/
+dev/mp-macle/macle-report/report/
+dev/mp-macle/macle-report/report/css/
+dev/mp-macle/macle-report/report/css/index.css  ".x{}\n"
+dev/mp-macle/macle-report/report/index.html  "<html>vendor viewer</html>\n"
+dev/mp-macle/macle-report/report/js/
+dev/mp-macle/macle-report/report/js/data.js  "window.pageData = {\"transforms\":{},\"apisLineMap\":{},\"tableInfo\":{\"项目名称\":\"project\",\"项目路径\":\"<TMP>/project\",\"输出路径\":\"<TMP>/dist/dev/mp-macle\",\"文件数\":\"0\"},\"opening\":{},\"concept\":{\"modelAll\":0,\"completely\":0,\"partial\":0,\"notsupport\":0}};window.ideLan=\"zh\";"
+dev/mp-macle/macle-report/report/js/old.js  "stale report file"
+
+### console.log
+[Macle Report] Modules: 0 | Supported: 0 | Partial: 0 | Unsupported: 0

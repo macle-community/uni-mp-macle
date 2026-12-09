@@ -1,0 +1,2 @@
+<view data-x="ma:1" class="ma-foo" data-ma-path="a.maml">y</view>
+<text user-select="true" ma:class="{{cls}}">t</text>

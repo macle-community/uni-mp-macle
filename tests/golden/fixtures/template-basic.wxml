@@ -1,0 +1,6 @@
+<!-- comment mentioning wx:if must stay untouched -->
+<view wx:if="{{ok}}" class="a">text {{x}}</view>
+<block wx:else>else branch</block>
+<view wx:for="{{list}}" wx:for-item="item" wx:key="id">{{item.n}}</view>
+<view wx:elif="{{other}}">elif branch</view>
+<template is="t" data="{{a}}" />

@@ -1,0 +1,221 @@
+===== code =====
+(function() {
+  var __g = typeof globalThis !== "undefined" ? globalThis : {};
+  if (typeof ma !== "undefined" && typeof ma.createSelectorQuery === "function" && !__g.__macleSqPatched) {
+    __g.__macleSqPatched = true;
+    var __origCreateSQ = ma.createSelectorQuery;
+    ma.createSelectorQuery = function() {
+      var q = __origCreateSQ.apply(this, arguments);
+      if (q && typeof q.in === "function") {
+        var __origIn = q.in;
+        q.in = function(comp) {
+          var target = comp && comp.$scope ? comp.$scope : comp;
+          if (target && !target.$vm && (target.__maExparserNodeId__ || target.__wxExparserNodeId__)) {
+            return __origIn.call(this, target);
+          }
+          return this;
+        };
+      }
+      return q;
+    };
+  }
+})();
+// Patterns taken from uni-app's mp-weixin runtime: platform globals are reassigned and copied.
+function createApp(vm) {
+  return {
+    vm
+  };
+}
+function createPage(options) {
+  return Page(parsePage(options));
+}
+function parsePage(o) {
+  return Object.assign({
+    data: {}
+  }, o);
+}
+function createComponent(o) {
+  return function (opts) {
+    (function () {
+      var __g = typeof globalThis !== "undefined" ? globalThis : {};
+      if (typeof ma !== "undefined" && typeof ma.createSelectorQuery === "function" && !__g.__macleSqPatched) {
+        __g.__macleSqPatched = true;
+        var __origCreateSQ = ma.createSelectorQuery;
+        ma.createSelectorQuery = function () {
+          var q = __origCreateSQ.apply(this, arguments);
+          if (q && typeof q.in === "function") {
+            var __origIn = q.in;
+            q.in = function (comp) {
+              var target = comp && comp.$scope ? comp.$scope : comp;
+              if (target && !target.$vm && (target.__maExparserNodeId__ || target.__wxExparserNodeId__)) {
+                return __origIn.call(this, target);
+              }
+              return this;
+            };
+          }
+          return q;
+        };
+      }
+    })();
+    if (opts && (!opts.data || typeof opts.data !== "object")) {
+      opts.data = {};
+    }
+    if (opts) {
+      opts.methods = opts.methods || {};
+      var __macleEvs = ["tap", "longpress", "touchstart", "touchmove", "touchend", "touchcancel", "input", "change", "confirm", "submit", "focus", "blur", "scroll"];
+      for (var ei = 0; ei < __macleEvs.length; ei++) {
+        (function (evName, dsKey) {
+          var methodName = "__macle_ev_" + evName;
+          if (typeof opts.methods[methodName] !== "function") {
+            opts.methods[methodName] = function (e) {
+              var fnName = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset[dsKey];
+              if (fnName && typeof this[fnName] === "function") {
+                return this[fnName].call(this, e);
+              }
+            };
+          }
+        })(__macleEvs[ei], "macleEv" + __macleEvs[ei].charAt(0).toUpperCase() + __macleEvs[ei].slice(1));
+      }
+    }
+    if (opts && opts.methods && typeof opts.methods.onLoad === "function" && opts.lifetimes && typeof opts.lifetimes.attached === "function") {
+      var origOnLoad = opts.methods.onLoad;
+      var origOnReady = opts.methods.onReady;
+      var origOnUnload = opts.methods.onUnload;
+      var attached = opts.lifetimes.attached;
+      var ready = opts.lifetimes.ready;
+      var detached = opts.lifetimes.detached;
+      opts.methods.onLoad = function (options) {
+        if (!this.$vm) {
+          this.properties = {};
+          this.triggerEvent = function () {};
+          this.selectAllComponents = this.selectAllComponents || function () {
+            return [];
+          };
+          attached.call(this);
+        }
+        return origOnLoad.call(this, options);
+      };
+      if (typeof ready === "function") {
+        opts.methods.onReady = function () {
+          if (this.$vm && !this.__macleReadyCalled) {
+            this.__macleReadyCalled = true;
+            ready.call(this);
+          }
+          return origOnReady ? origOnReady.call(this) : undefined;
+        };
+      }
+      if (typeof detached === "function") {
+        opts.methods.onUnload = function () {
+          if (this.$vm && !this.__macleDetachedCalled) {
+            this.__macleDetachedCalled = true;
+            detached.call(this);
+          }
+          return origOnUnload ? origOnUnload.call(this) : undefined;
+        };
+      }
+      opts.onLoad = opts.methods.onLoad;
+      if (typeof opts.methods.onReady === "function") opts.onReady = opts.methods.onReady;
+      if (typeof opts.methods.onUnload === "function") opts.onUnload = opts.methods.onUnload;
+      for (var k in opts.methods) {
+        if (typeof opts.methods[k] === "function" && typeof opts[k] !== "function") {
+          opts[k] = opts.methods[k];
+        }
+      }
+      return Page(opts);
+    }
+    if (opts && opts.lifetimes) {
+      if (!opts.created && typeof opts.lifetimes.created === "function") opts.created = opts.lifetimes.created;
+      if (!opts.attached && typeof opts.lifetimes.attached === "function") opts.attached = opts.lifetimes.attached;
+      if (!opts.ready && typeof opts.lifetimes.ready === "function") opts.ready = opts.lifetimes.ready;
+      if (!opts.detached && typeof opts.lifetimes.detached === "function") opts.detached = opts.lifetimes.detached;
+    }
+    if (opts && Array.isArray(opts.behaviors)) {
+      opts.behaviors = opts.behaviors.filter(function (b) {
+        return typeof b !== "string" || b.indexOf("wx://") !== 0;
+      });
+    }
+    if (opts && opts.observers && opts.properties) {
+      var attachObsToProp = function (pName, obs) {
+        var pDef = opts.properties[pName];
+        if (!pDef) return;
+        var prevObs = typeof pDef === "object" && typeof pDef.observer === "function" ? pDef.observer : null;
+        var wrappedObs = function (newVal) {
+          if (this.properties && newVal !== undefined) {
+            this.properties[pName] = newVal;
+          }
+          if (prevObs) prevObs.apply(this, arguments);
+          return obs.apply(this, arguments);
+        };
+        if (typeof pDef === "function" || pDef === null) {
+          opts.properties[pName] = {
+            type: pDef,
+            observer: wrappedObs
+          };
+        } else if (typeof pDef === "object") {
+          pDef.observer = wrappedObs;
+        }
+      };
+      for (var ok in opts.observers) {
+        if (!Object.prototype.hasOwnProperty.call(opts.observers, ok)) continue;
+        (function (rawKey, obs) {
+          if (typeof obs !== "function") return;
+          var keys = String(rawKey).split(",");
+          for (var ki = 0; ki < keys.length; ki++) {
+            var token = keys[ki].trim();
+            if (!token) continue;
+            if (token === "**") {
+              for (var allProp in opts.properties) {
+                if (!Object.prototype.hasOwnProperty.call(opts.properties, allProp)) continue;
+                if (allProp === "uP" || allProp === "uS") continue;
+                attachObsToProp(allProp, obs);
+              }
+              continue;
+            }
+            var rootProp = token.split(".")[0].trim();
+            if (rootProp) attachObsToProp(rootProp, obs);
+          }
+        })(ok, opts.observers[ok]);
+      }
+      if (typeof opts.observers.uP === "function") {
+        var origCompReady = opts.ready;
+        var uPObs = opts.observers.uP;
+        opts.ready = function () {
+          if (this.$vm && this.properties && this.properties.uP) {
+            uPObs.call(this);
+          }
+          return origCompReady ? origCompReady.apply(this, arguments) : undefined;
+        };
+      }
+    }
+    return Component(opts);
+  }(o);
+}
+ma.createApp = global.createApp = createApp;
+ma.createPage = global.createPage = createPage;
+ma.createComponent = global.createComponent = createComponent;
+ma.__uni_console__ = true;
+(globalThis.__macleUniCache || (globalThis.__macleUniCache = {})).$onErrorHandlers = (globalThis.__macleUniCache || (globalThis.__macleUniCache = {})).$onErrorHandlers || [];
+ma.getAppBaseInfo = ma.getSystemInfoSync;
+const newWx = {};
+Object.setPrototypeOf(newWx, typeof Proxy === "function" ? new Proxy({}, {
+  get(_, prop) {
+    return ma[prop];
+  },
+  has(_, prop) {
+    return prop in ma;
+  }
+}) : ma);
+globalThis.wx = newWx;
+const platform = ma;
+platform.login({});
+Page({
+  onLoad() {
+    platform.getSystemInfoSync();
+  }
+});
+
+===== calledApis =====
+{}
+
+===== console.warn =====
+<none>
