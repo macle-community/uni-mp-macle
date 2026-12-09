@@ -5,8 +5,11 @@ import {
   MACLE_UI_LIBRARY_COMPONENTS,
   MACLE_UI_LIBRARY_INTRO_URL,
 } from '../../src/component-docs';
+import { RuleCatalog } from '../../src/rule-catalog';
 import { components } from '../../src/rules';
 import { vueSectionAt } from './diagnostics';
+
+const ruleCatalog = new RuleCatalog({ apis: {}, components, globalconfig: {}, pageconfig: {} });
 
 const componentNames = Array.from(
   new Set([
@@ -99,7 +102,7 @@ const mauiAttributes: Record<string, Record<string, string>> = {
 };
 
 function componentDocumentation(name: string): vscode.MarkdownString {
-  const rule = components[name];
+  const rule = ruleCatalog.getComponentRule(name);
   const markdown = new vscode.MarkdownString();
   if (name.startsWith('maui-')) {
     markdown.appendText(
@@ -123,7 +126,7 @@ function componentDocumentation(name: string): vscode.MarkdownString {
 
 function componentStatusDetail(name: string): string {
   if (name.startsWith('maui-')) return 'MAUI UI library component (manual registration)';
-  const status = components[name]?.status;
+  const status = ruleCatalog.getComponentRule(name)?.status;
   if (status === 2) return 'Unsupported in Macle';
   if (status === 1) return 'Partially supported in Macle';
   return 'Macle component';
@@ -152,7 +155,7 @@ function attributeCompletionItems(
   position: vscode.Position,
   prefix: string
 ): vscode.CompletionItem[] {
-  const rule = components[componentName];
+  const rule = ruleCatalog.getComponentRule(componentName);
   const mauiComponentAttributes = mauiAttributes[componentName] ?? {};
   const names = new Set([
     'id',

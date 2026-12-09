@@ -1,10 +1,9 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { getMacleTargetPaths, loadToolkitConfig, resolveMacleCompiler } from '../compiler-cli';
 import { autoConfigureMauiIfNeeded } from '../maui-configurator';
-import type { Logger, ProcessHandle } from '../ports';
+import type { Logger, ProcessHandle, ProcessRunner } from '../ports';
 import {
   notifySimulatorReload,
   requestSimulatorRefresh,
@@ -15,6 +14,7 @@ import type { SimulatorHost } from '../simulator/linux-and-web';
 
 export interface WatcherHost {
   logger: Logger;
+  processRunner: ProcessRunner;
   simulatorHost: SimulatorHost;
   setStatusBarWatchState(watching: boolean, compiling?: boolean): void;
   compilePureMacleWatch(root: string, context: vscode.ExtensionContext): Promise<void>;
@@ -40,7 +40,8 @@ export async function runMacleCompilerOnce(
   sourceDir: string,
   debugApp: string,
   context: vscode.ExtensionContext,
-  logger: Logger
+  logger: Logger,
+  processRunner: ProcessRunner
 ): Promise<boolean> {
   const compiler = resolveMacleCompiler(context);
   if (!compiler) {
@@ -55,7 +56,7 @@ export async function runMacleCompilerOnce(
   logger.appendLine(`Compiling Macle bundle: ${compiler.command} ${args.join(' ')}`);
 
   return await new Promise<boolean>((resolve) => {
-    const child = spawn(compiler.command, args, {
+    const child = processRunner.spawn(compiler.command, args, {
       cwd: sourceDir,
       shell: process.platform === 'win32',
     });
@@ -165,7 +166,7 @@ export function startCompiledOutputWatcher(
     isRebuilding = true;
     host.setStatusBarWatchState(true, true);
     try {
-      const ok = await runMacleCompilerOnce(sourceDir, compileApp, context, host.logger);
+      const ok = await runMacleCompilerOnce(sourceDir, compileApp, context, host.logger, host.processRunner);
       if (ok) {
         syncCompiledAppToComposeDebug(compileApp, debugApp, host.logger);
         const simProc = host.simulatorHost.getProcess();

@@ -1,10 +1,9 @@
-import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { getMacleTargetPaths, resolveMacleCompiler } from '../compiler-cli';
 import { autoConfigureMauiIfNeeded } from '../maui-configurator';
-import type { BuildRequest, FrameworkBuildStrategy, Logger, ProcessHandle } from '../ports';
+import type { BuildRequest, FrameworkBuildStrategy, Logger, ProcessHandle, ProcessRunner } from '../ports';
 import { configureProject } from '../project';
 import { syncCompiledAppToComposeDebug } from '../simulator/cdp-reloader';
 import { openMacleSimulator } from '../simulator/desktop-launcher';
@@ -21,6 +20,7 @@ import {
 export interface StrategyDependencies {
   context: vscode.ExtensionContext;
   logger: Logger;
+  processRunner: ProcessRunner;
   simulatorHost: SimulatorHost;
   getWatcherHost: () => WatcherHost;
   setBuildProcess: (proc: ProcessHandle | undefined) => void;
@@ -124,16 +124,15 @@ export async function compilePureMacle(
   deps.logger.appendLine(`Command: ${compiler.command} ${args.join(' ')}`);
   deps.logger.appendLine(`Target: ${compileApp}`);
 
-  const child = spawn(compiler.command, args, {
+  const handle = deps.processRunner.spawn(compiler.command, args, {
     cwd: root,
     shell: process.platform === 'win32',
   });
-  const handle = child as unknown as ProcessHandle;
   deps.setBuildProcess(handle);
 
-  child.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-  child.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-  child.on('error', (error) => {
+  handle.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+  handle.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+  handle.on('error', (error) => {
     deps.clearBuildProcessIfMatch(handle);
     deps.logger.appendLine(`Could not start macle-compiler: ${error.message}`);
     if (!isWatchRebuild) {
@@ -142,7 +141,7 @@ export async function compilePureMacle(
   });
 
   return new Promise<void>((resolve) => {
-    child.on('exit', async (code) => {
+    handle.on('exit', async (code) => {
       deps.clearBuildProcessIfMatch(handle);
       deps.logger.appendLine(`macle-compiler exited with code ${code ?? 0}`);
       if (code === 0) {
@@ -192,16 +191,15 @@ function runUniReleaseBuild(preferredRoot: string, deps: StrategyDependencies): 
   };
   deps.logger.show(true);
   deps.logger.appendLine(`Starting release build in ${preferredRoot}`);
-  const child = spawn(cli.command, [...cli.argsPrefix, 'build', '-p', 'mp-weixin'], {
+  const handle = deps.processRunner.spawn(cli.command, [...cli.argsPrefix, 'build', '-p', 'mp-weixin'], {
     cwd: preferredRoot,
     env,
     shell: cli.shell,
   });
-  const handle = child as unknown as ProcessHandle;
   deps.setBuildProcess(handle);
-  child.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-  child.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-  child.on('exit', (code) => {
+  handle.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+  handle.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+  handle.on('exit', (code) => {
     deps.clearBuildProcessIfMatch(handle);
     deps.logger.appendLine(`uni CLI exited with code ${code ?? 0}`);
     if (code === 0) {
@@ -233,20 +231,19 @@ export function createFrameworkBuildStrategies(deps: StrategyDependencies): Fram
       deps.logger.appendLine(`Command: ${compiler.command} ${args.join(' ')}`);
       deps.logger.appendLine(`Target: ${releaseApp}`);
 
-      const child = spawn(compiler.command, args, {
+      const handle = deps.processRunner.spawn(compiler.command, args, {
         cwd: root,
         shell: process.platform === 'win32',
       });
-      const handle = child as unknown as ProcessHandle;
       deps.setBuildProcess(handle);
-      child.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-      child.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-      child.on('error', (error) => {
+      handle.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+      handle.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+      handle.on('error', (error) => {
         deps.clearBuildProcessIfMatch(handle);
         deps.logger.appendLine(`Could not start macle-compiler: ${error.message}`);
         void vscode.window.showErrorMessage(`Could not start macle-compiler: ${error.message}`);
       });
-      child.on('exit', (code) => {
+      handle.on('exit', (code) => {
         deps.clearBuildProcessIfMatch(handle);
         deps.logger.appendLine(`macle-compiler exited with code ${code ?? 0}`);
         if (code === 0) {
@@ -273,21 +270,20 @@ export function createFrameworkBuildStrategies(deps: StrategyDependencies): Fram
         startCompiledOutputWatcher(root, taroOut, deps.context, deps.getWatcherHost(), true);
       }
 
-      const child = spawn(npmCmd, ['run', 'dev:macle'], {
+      const handle = deps.processRunner.spawn(npmCmd, ['run', 'dev:macle'], {
         cwd: root,
         env: { ...process.env, NODE_ENV: 'development' },
         shell: process.platform === 'win32',
       });
-      const handle = child as unknown as ProcessHandle;
       deps.setBuildProcess(handle);
-      child.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-      child.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-      child.on('error', (error) => {
+      handle.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+      handle.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+      handle.on('error', (error) => {
         deps.clearBuildProcessIfMatch(handle);
         deps.logger.appendLine(`Could not start Taro build: ${error.message}`);
         void vscode.window.showErrorMessage(`Could not start Taro build: ${error.message}`);
       });
-      child.on('exit', (code) => {
+      handle.on('exit', (code) => {
         deps.logger.appendLine(`Taro CLI exited with code ${code ?? 0}`);
         deps.clearBuildProcessIfMatch(handle);
       });
@@ -321,23 +317,22 @@ export function createFrameworkBuildStrategies(deps: StrategyDependencies): Fram
       deps.logger.show(true);
       deps.logger.appendLine(`Starting Macle build in ${root}`);
       deps.logger.appendLine(`Output: ${outputDir}`);
-      const child: ChildProcess = spawn(cli.command, [...cli.argsPrefix, '-p', 'mp-weixin'], {
+      const handle = deps.processRunner.spawn(cli.command, [...cli.argsPrefix, '-p', 'mp-weixin'], {
         cwd: root,
         env,
         shell: cli.shell,
       });
-      const handle = child as unknown as ProcessHandle;
       deps.setBuildProcess(handle);
       let spawnFailed = false;
-      child.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-      child.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
-      child.on('error', (error) => {
+      handle.stdout?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+      handle.stderr?.on('data', (data: Buffer) => deps.logger.append(data.toString()));
+      handle.on('error', (error) => {
         spawnFailed = true;
         deps.clearBuildProcessIfMatch(handle);
         deps.logger.appendLine(`Could not start uni CLI: ${error.message}`);
         void vscode.window.showErrorMessage(`Could not start the uni CLI: ${error.message}`);
       });
-      child.on('exit', (code) => {
+      handle.on('exit', (code) => {
         deps.logger.appendLine(`uni CLI exited with code ${code ?? 0}`);
         deps.clearBuildProcessIfMatch(handle);
         if (code !== null && code !== 0) {
@@ -348,7 +343,7 @@ export function createFrameworkBuildStrategies(deps: StrategyDependencies): Fram
       void vscode.window.showInformationMessage('Macle development build started.');
       if (!preview) return;
 
-      const changed = await waitForOutputChange(outputDir, before, child, () => spawnFailed);
+      const changed = await waitForOutputChange(outputDir, before, handle, () => spawnFailed);
       if (!changed) {
         void vscode.window.showErrorMessage(
           'The Macle output did not change before the build timed out or failed. Check the Macle uni-app output channel.'
@@ -359,7 +354,7 @@ export function createFrameworkBuildStrategies(deps: StrategyDependencies): Fram
       autoConfigureMauiIfNeeded(root, deps.context, deps.logger);
 
       const { compileRoot, compileApp, debugApp } = getMacleTargetPaths(root);
-      const compiled = await runMacleCompilerOnce(outputDir, compileApp, deps.context, deps.logger);
+      const compiled = await runMacleCompilerOnce(outputDir, compileApp, deps.context, deps.logger, deps.processRunner);
       if (!compiled) {
         void vscode.window.showErrorMessage(
           'Macle compiler failed to bundle the compiled miniapp. Check the Macle uni-app output channel.'

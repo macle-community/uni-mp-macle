@@ -1,8 +1,8 @@
-import { type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { createVscodeLogger, createVscodeNotifier } from './adapters/vscode-ports';
+import { createNodeProcessRunner, createVscodeLogger, createVscodeNotifier } from './adapters/vscode-ports';
+import { type ProcessHandle } from './ports';
 import { BuildCoordinator } from './build/build-coordinator';
 import { findMacleRootUpwards, isMacleAppRoot } from './build/output-watcher-utils';
 import { createFrameworkBuildStrategies, compilePureMacle, type StrategyDependencies } from './build/strategies';
@@ -37,14 +37,16 @@ import { showWelcomePage } from './welcome';
 const outputChannel = vscode.window.createOutputChannel('Macle uni-app');
 const logger = createVscodeLogger(outputChannel);
 const notifier = createVscodeNotifier();
+const processRunner = createNodeProcessRunner();
 
-let simulatorProcess: ChildProcess | undefined;
+let simulatorProcess: ProcessHandle | undefined;
 let statusBarItem: vscode.StatusBarItem | undefined;
 let activeCoordinator: BuildCoordinator | undefined;
 
 const simulatorHost: SimulatorHost = {
   logger,
   notifier,
+  processRunner,
   getProcess: () => simulatorProcess,
   setProcess: (proc) => {
     simulatorProcess = proc;
@@ -76,6 +78,7 @@ function createBuildOrchestration(context: vscode.ExtensionContext): {
   const strategyDeps: StrategyDependencies = {
     context,
     logger,
+    processRunner,
     simulatorHost,
     getWatcherHost: () => watcherHost,
     setBuildProcess: (proc) => coordinator.setActiveProcess(proc),
@@ -85,6 +88,7 @@ function createBuildOrchestration(context: vscode.ExtensionContext): {
   const coordinator = new BuildCoordinator(createFrameworkBuildStrategies(strategyDeps), notifier);
   const watcherHost: WatcherHost = {
     logger,
+    processRunner,
     simulatorHost,
     setStatusBarWatchState: updateStatusBarWatchState,
     compilePureMacleWatch: (root) => compilePureMacle(root, false, strategyDeps, true),

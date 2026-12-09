@@ -1,10 +1,10 @@
-import { execSync, spawn, type ChildProcess } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { expandUserPath, loadToolkitConfig } from '../compiler-cli';
-import type { Logger, Notifier } from '../ports';
+import type { Logger, Notifier, ProcessHandle, ProcessRunner } from '../ports';
 import { downloadToolkitFile, extractZip } from '../toolkit/archive';
 import { desktopSimulatorEnv } from './cdp-reloader';
 import { findOfficialExtensionPath, syncSimulatorToOfficialExtension } from './official-sync';
@@ -18,9 +18,10 @@ export interface ResolvedLinuxSimulator {
 export interface SimulatorHost {
   logger: Logger;
   notifier: Notifier;
-  getProcess(): ChildProcess | undefined;
-  setProcess(proc: ChildProcess | undefined): void;
-  clearIfMatch(proc: ChildProcess): void;
+  processRunner: ProcessRunner;
+  getProcess(): ProcessHandle | undefined;
+  setProcess(proc: ProcessHandle | undefined): void;
+  clearIfMatch(proc: ProcessHandle): void;
   resolveProjectRoot(): string | undefined;
 }
 
@@ -170,7 +171,7 @@ export async function openWebSimulator(
     host.logger.appendLine(`CLI: ${cliPath}`);
 
     const args = [cliPath, '-s', webSourceDir, '-p', String(port), '-w', '-o'];
-    const child = spawn(process.execPath || 'node', args, {
+    const child = host.processRunner.spawn(process.execPath || 'node', args, {
       cwd: path.dirname(cliPath),
       env: process.env,
     });
@@ -533,7 +534,7 @@ export async function openLinuxSimulator(
     host.logger.appendLine(`Source: ${outputDir}`);
     host.logger.appendLine(`Root: ${preferredRoot}`);
 
-    const child = spawn(sim.executable, ['-s', outputDir, '-r', preferredRoot], {
+    const child = host.processRunner.spawn(sim.executable, ['-s', outputDir, '-r', preferredRoot], {
       cwd: sim.dir,
       env: desktopSimulatorEnv(host.logger),
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
