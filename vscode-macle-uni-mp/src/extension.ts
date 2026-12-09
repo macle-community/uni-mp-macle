@@ -18,6 +18,11 @@ import {
   syncCompiledAppToComposeDebug,
 } from './simulator/cdp-reloader';
 import {
+  findOfficialExtensionPath,
+  syncSimulatorToOfficialExtension,
+  syncToolkitRootPlatformSimulator,
+} from './simulator/official-sync';
+import {
   downloadToolkitFile,
   extractZip,
   extractZipIfNeeded,
@@ -28,7 +33,7 @@ import { codeActionProvider, updateDiagnostics } from './diagnostics';
 import { componentCompletionProvider } from './completions';
 import { createConditionalDecorations } from './decorations';
 import { openCompatibilityReport } from './report';
-import { createMauiLibraryPlan, installMauiLibrary } from './maui-library';
+import { autoConfigureMauiIfNeeded, configureMauiLibrary } from './maui-configurator';
 import { MacleActivityProvider } from './activity';
 import { resolveUniCli } from './uni-cli';
 import {
@@ -717,7 +722,7 @@ async function ensureLinuxSimulatorInstalled(
 
   if (existing && installedTag === targetTag) {
     outputChannel.appendLine(`Macle Linux Simulator is up to date (${targetTag}) at ${existing.webScript}`);
-    await syncSimulatorToOfficialExtension(context, 'linux', existing.dir, false);
+    await syncSimulatorToOfficialExtension(context, 'linux', existing.dir, logger, false);
     return existing;
   }
 
@@ -752,7 +757,7 @@ async function ensureLinuxSimulatorInstalled(
       outputChannel.appendLine(
         `Could not download latest Linux Simulator (${String(err)}); using existing installation at ${existing.webScript}`
       );
-      await syncSimulatorToOfficialExtension(context, 'linux', existing.dir, false);
+      await syncSimulatorToOfficialExtension(context, 'linux', existing.dir, logger, false);
       return existing;
     }
     throw err;
@@ -765,7 +770,7 @@ async function ensureLinuxSimulatorInstalled(
   const extractedDir = extractedEntries.length === 1
     ? path.join(destinationDir, extractedEntries[0].name)
     : destinationDir;
-  await syncSimulatorToOfficialExtension(context, 'linux', extractedDir, true);
+  await syncSimulatorToOfficialExtension(context, 'linux', extractedDir, logger, true);
 
   const resolved = await resolveLinuxSimulatorEntry(context, true);
   if (!resolved) {
@@ -833,192 +838,6 @@ async function openLinuxSimulator(
   }
 }
 
-function findOfficialExtensionPath(context: vscode.ExtensionContext): string | undefined {
-  const config = loadToolkitConfig(context);
-  const loaded = vscode.extensions.getExtension(config.officialExtension.id);
-  if (loaded?.extensionPath && fs.existsSync(loaded.extensionPath)) {
-    return loaded.extensionPath;
-  }
-
-  const prefix = `${config.officialExtension.id.toLowerCase()}-`;
-  const searchRoots = Array.from(
-    new Set([
-      path.dirname(context.extensionPath),
-      path.join(os.homedir(), '.vscode', 'extensions'),
-    ])
-  );
-
-  for (const root of searchRoots) {
-    if (!fs.existsSync(root)) continue;
-    try {
-      const entries = fs
-        .readdirSync(root, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && entry.name.toLowerCase().startsWith(prefix))
-        .map((entry) => entry.name)
-        .sort()
-        .reverse();
-      if (entries.length > 0) {
-        return path.join(root, entries[0]);
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return undefined;
-}
-
-function resolveOfficialPlatformTarget(
-  config: ReturnType<typeof loadToolkitConfig>,
-  platform: NodeJS.Platform
-): { platformFolder: string; expectedTargetExecutable: string } | undefined {
-  if (platform === 'darwin') {
-    return {
-      platformFolder: config.platforms.darwin.simulatorDirectory,
-      expectedTargetExecutable: path.join(
-        config.platforms.darwin.appName,
-        ...config.platforms.darwin.executableRelativePath
-      ),
-    };
-  }
-  if (platform === 'win32') {
-    return {
-      platformFolder: config.platforms.win32.simulatorDirectory,
-      expectedTargetExecutable: config.platforms.win32.executableName,
-    };
-  }
-  if (platform === 'linux') {
-    return {
-      platformFolder: config.platforms.linux?.simulatorDirectory || 'linux',
-      expectedTargetExecutable: config.platforms.linux?.executableName || 'macle-simulator',
-    };
-  }
-  return undefined;
-}
-
-async function copySimulatorToOfficialTarget(
-  platform: NodeJS.Platform,
-  sourcePath: string,
-  targetDir: string,
-  config: ReturnType<typeof loadToolkitConfig>
-): Promise<boolean> {
-  await fs.promises.mkdir(targetDir, { recursive: true });
-  if (platform === 'darwin') {
-    const appName = config.platforms.darwin.appName;
-    const sourceApp = sourcePath.endsWith(appName) ? sourcePath : path.join(sourcePath, appName);
-    if (!fs.existsSync(sourceApp)) return false;
-    const destinationApp = path.join(targetDir, appName);
-    await fs.promises.rm(destinationApp, { recursive: true, force: true });
-    await fs.promises.cp(sourceApp, destinationApp, { recursive: true });
-    await fs.promises.chmod(
-      path.join(destinationApp, ...config.platforms.darwin.executableRelativePath),
-      0o700
-    );
-    return true;
-  }
-
-  await fs.promises.cp(sourcePath, targetDir, { recursive: true, force: true });
-  if (platform !== 'linux') return true;
-
-  for (const binName of [
-    config.platforms.linux?.executableName || 'macle-simulator',
-    'macle-simulator-bin',
-    'chrome-sandbox',
-    'chrome_crashpad_handler',
-  ]) {
-    const binPath = path.join(targetDir, binName);
-    if (!fs.existsSync(binPath)) continue;
-    try {
-      await fs.promises.chmod(binPath, 0o700);
-    } catch {
-      // ignore
-    }
-  }
-  return true;
-}
-
-async function syncSimulatorToOfficialExtension(
-  context: vscode.ExtensionContext,
-  platform: NodeJS.Platform,
-  sourcePath: string,
-  force = false
-): Promise<boolean> {
-  const officialExtPath = findOfficialExtensionPath(context);
-  if (!officialExtPath) return false;
-
-  const config = loadToolkitConfig(context);
-  const targetInfo = resolveOfficialPlatformTarget(config, platform);
-  if (!targetInfo) return false;
-
-  const relDir = config.officialExtension.relativeSimulatorDirectory ?? ['src', 'utils', 'simulator'];
-  const targetDir = path.join(officialExtPath, ...relDir, targetInfo.platformFolder);
-  const targetExecutablePath = path.join(targetDir, targetInfo.expectedTargetExecutable);
-  const sourceHasLinuxBin =
-    platform === 'linux' && fs.existsSync(path.join(sourcePath, 'macle-simulator-bin'));
-  const targetHasLinuxBin =
-    platform !== 'linux' || !sourceHasLinuxBin || fs.existsSync(path.join(targetDir, 'macle-simulator-bin'));
-
-  if (!force && fs.existsSync(targetExecutablePath) && targetHasLinuxBin) {
-    return true;
-  }
-
-  try {
-    const copied = await copySimulatorToOfficialTarget(platform, sourcePath, targetDir, config);
-    if (!copied) return false;
-    outputChannel.appendLine(
-      `Automatically synced ${platform} simulator to official Macle extension at ${targetDir}`
-    );
-    return true;
-  } catch (error) {
-    outputChannel.appendLine(
-      `Could not sync ${platform} simulator to official Macle extension: ${String(error)}`
-    );
-    return false;
-  }
-}
-
-async function syncToolkitRootPlatformSimulator(
-  context: vscode.ExtensionContext,
-  config: ReturnType<typeof loadToolkitConfig>,
-  platform: 'darwin' | 'win32',
-  tkRoot: string
-): Promise<boolean> {
-  if (platform === 'darwin') {
-    const directApp = path.join(
-      tkRoot,
-      'simulator',
-      config.platforms.darwin.simulatorDirectory,
-      config.platforms.darwin.appName
-    );
-    if (fs.existsSync(directApp)) {
-      await syncSimulatorToOfficialExtension(context, 'darwin', directApp);
-      return true;
-    }
-    const foundApp = await findNamedEntry(tkRoot, config.platforms.darwin.appName, 'directory');
-    if (foundApp) {
-      await syncSimulatorToOfficialExtension(context, 'darwin', foundApp);
-      return true;
-    }
-    return false;
-  }
-
-  const directExe = path.join(
-    tkRoot,
-    'simulator',
-    config.platforms.win32.simulatorDirectory,
-    config.platforms.win32.executableName
-  );
-  if (fs.existsSync(directExe)) {
-    await syncSimulatorToOfficialExtension(context, 'win32', path.dirname(directExe));
-    return true;
-  }
-  const foundExe = await findNamedEntry(tkRoot, config.platforms.win32.executableName, 'file');
-  if (foundExe) {
-    await syncSimulatorToOfficialExtension(context, 'win32', path.dirname(foundExe));
-    return true;
-  }
-  return false;
-}
-
 async function autoSyncAvailableSimulators(context: vscode.ExtensionContext): Promise<void> {
   if (!findOfficialExtensionPath(context)) return;
 
@@ -1027,7 +846,7 @@ async function autoSyncAvailableSimulators(context: vscode.ExtensionContext): Pr
 
   if (platform === 'linux') {
     const sim = await resolveLinuxSimulatorEntry(context);
-    if (sim) await syncSimulatorToOfficialExtension(context, 'linux', sim.dir);
+    if (sim) await syncSimulatorToOfficialExtension(context, 'linux', sim.dir, logger);
     return;
   }
 
@@ -1046,7 +865,7 @@ async function autoSyncAvailableSimulators(context: vscode.ExtensionContext): Pr
 
   for (const tkRoot of candidateRoots) {
     if (!fs.existsSync(tkRoot)) continue;
-    if (await syncToolkitRootPlatformSimulator(context, config, platform, tkRoot)) return;
+    if (await syncToolkitRootPlatformSimulator(context, config, platform, tkRoot, logger)) return;
   }
 }
 
@@ -1085,7 +904,7 @@ async function hasValidInstalledSimulator(
     if ((await fs.promises.readFile(installMarker, 'utf8')) !== platformArchiveName) return false;
     await fs.promises.access(expectedExecutable);
     const syncSource = platform === 'darwin' ? path.join(officialSimulatorDirectory, appName) : officialSimulatorDirectory;
-    await syncSimulatorToOfficialExtension(context, platform, syncSource);
+    await syncSimulatorToOfficialExtension(context, platform, syncSource, logger);
     return true;
   } catch {
     return false;
@@ -1139,12 +958,12 @@ async function installPlatformSimulator(
     await fs.promises.rm(destinationApp, { recursive: true, force: true });
     await fs.promises.cp(simulatorSource, destinationApp, { recursive: true });
     await fs.promises.chmod(path.join(destinationApp, ...config.platforms.darwin.executableRelativePath), 0o700);
-    await syncSimulatorToOfficialExtension(context, 'darwin', destinationApp);
+    await syncSimulatorToOfficialExtension(context, 'darwin', destinationApp, logger);
   } else {
     const simulatorSource = await findNamedEntry(extractedPlatform, config.platforms.win32.executableName, 'file');
     if (!simulatorSource) throw new Error(`The Windows simulator archive does not contain ${config.platforms.win32.executableName}.`);
     await fs.promises.cp(path.dirname(simulatorSource), officialSimulatorDirectory, { recursive: true, force: true });
-    await syncSimulatorToOfficialExtension(context, 'win32', officialSimulatorDirectory);
+    await syncSimulatorToOfficialExtension(context, 'win32', officialSimulatorDirectory, logger);
   }
   await fs.promises.writeFile(installMarker, platformArchiveName);
   return true;
@@ -1534,7 +1353,7 @@ function startCompiledOutputWatcher(
     pureMacleRebuildTimer = undefined;
   }
 
-  autoConfigureMauiIfNeeded(root, context);
+  autoConfigureMauiIfNeeded(root, context, logger);
 
   const { compileRoot, compileApp, debugApp } = getMacleTargetPaths(root);
   let simulatorOpened = !openOnFirstBuild;
@@ -1645,7 +1464,7 @@ async function compilePureMacle(
     return;
   }
 
-  autoConfigureMauiIfNeeded(root, context);
+  autoConfigureMauiIfNeeded(root, context, logger);
 
   const { compileRoot, compileApp } = getMacleTargetPaths(root);
   fs.mkdirSync(compileApp, { recursive: true });
@@ -1909,7 +1728,7 @@ async function startBuild(
   await context.workspaceState.update('macle.uniAppProjectRoot', root);
   const configPath = configureProject(root);
   if (!configPath) return;
-  autoConfigureMauiIfNeeded(root, context);
+  autoConfigureMauiIfNeeded(root, context, logger);
 
   const mode = 'dev';
   const outputDir = path.resolve(root, `dist/${mode}/mp-macle`);
@@ -1960,7 +1779,7 @@ async function startBuild(
     return;
   }
 
-  autoConfigureMauiIfNeeded(root, context);
+  autoConfigureMauiIfNeeded(root, context, logger);
 
   const { compileRoot, compileApp, debugApp } = getMacleTargetPaths(root);
   const compiled = await runMacleCompilerOnce(outputDir, compileApp, context);
@@ -1973,139 +1792,6 @@ async function startBuild(
   syncCompiledAppToComposeDebug(compileApp, debugApp, logger);
   await openMacleSimulator(compileRoot, context);
   startCompiledOutputWatcher(root, outputDir, context, false);
-}
-
-function collectMauiDistFromBase(base: string, uiFolder: string, candidates: string[]): void {
-  candidates.push(path.join(base, uiFolder, 'dist'), path.join(base, 'dist'));
-  try {
-    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-      if (entry.isDirectory() && /devsuite_ui/i.test(entry.name)) {
-        candidates.push(path.join(base, entry.name, 'dist'));
-      }
-    }
-  } catch {
-    // ignore unreadable localPath
-  }
-}
-
-function resolveToolkitMauiDist(context: vscode.ExtensionContext): string | undefined {
-  const config = loadToolkitConfig(context);
-  const candidates: string[] = [];
-
-  const configuredLocalPath = vscode.workspace
-    .getConfiguration('macle.toolkit')
-    .get<string>('localPath', '')
-    .trim();
-  const savedLocalPath = context.globalState.get<string>('macle.toolkit.localPath')?.trim();
-  for (const rawBase of [configuredLocalPath, savedLocalPath]) {
-    if (rawBase) collectMauiDistFromBase(expandUserPath(rawBase), config.toolkit.uiFolder, candidates);
-  }
-
-  const storageToolkitRoot = path.join(
-    context.globalStorageUri.fsPath,
-    config.toolkit.storageFolder,
-    config.toolkit.version
-  );
-  candidates.push(path.join(storageToolkitRoot, config.toolkit.uiFolder, 'dist'));
-  candidates.push(path.join(storageToolkitRoot, config.toolkit.contentsFolder, config.toolkit.uiFolder, 'dist'));
-
-  for (const candidate of candidates) {
-    try {
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
-        return candidate;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return undefined;
-}
-
-function autoConfigureMauiIfNeeded(root: string, context: vscode.ExtensionContext): void {
-  const toolkitDist = resolveToolkitMauiDist(context);
-  if (!toolkitDist) return;
-
-  const targetFolder = vscode.workspace
-    .getConfiguration('macle.maui')
-    .get<string>('targetFolder', 'maui-components');
-
-  try {
-    const plan = createMauiLibraryPlan(root, toolkitDist, targetFolder);
-    if (plan.updates.length === 0) return;
-
-    const result = installMauiLibrary(root, toolkitDist, targetFolder);
-    if (result.copiedFiles > 0 || result.configuredPages > 0) {
-      outputChannel.appendLine(
-        `[MAUI] Auto-configured MAUI library from ${toolkitDist}: copied ${result.copiedFiles} file(s), configured ${result.configuredPages} page(s).`
-      );
-    }
-  } catch {
-    // Non-fatal during automatic pre-build check
-  }
-}
-
-async function configureMauiLibrary(context: vscode.ExtensionContext): Promise<void> {
-  const root = projectRoot();
-  if (!root) {
-    void vscode.window.showErrorMessage('Open a Macle or uni-app project folder before configuring the MAUI library.');
-    return;
-  }
-
-  let libraryFolder = resolveToolkitMauiDist(context);
-  if (!libraryFolder) {
-    const lastLibraryFolder = context.workspaceState.get<string>('macle.maui.libraryFolder');
-    const selected = await vscode.window.showOpenDialog({
-      canSelectFiles: false,
-      canSelectFolders: true,
-      canSelectMany: false,
-      defaultUri: lastLibraryFolder ? vscode.Uri.file(lastLibraryFolder) : undefined,
-      openLabel: 'Select MAUI library folder',
-      title: 'Select a MAUI library folder containing dist/',
-    });
-    if (!selected?.[0]) return;
-    libraryFolder = selected[0].fsPath;
-  }
-
-  const targetFolder = vscode.workspace
-    .getConfiguration('macle.maui')
-    .get<string>('targetFolder', 'maui-components');
-
-  try {
-    const result = installMauiLibrary(root, libraryFolder, targetFolder);
-    await context.workspaceState.update('macle.maui.libraryFolder', libraryFolder);
-
-    const summary = [
-      `Copied ${result.copiedFiles} file(s).`,
-      `Configured ${result.configuredPages} page(s).`,
-      result.skippedConflicts > 0
-        ? `${result.skippedConflicts} existing file conflict(s) were left unchanged.`
-        : '',
-      result.skippedSymlinks > 0
-        ? `${result.skippedSymlinks} symbolic link(s) were skipped.`
-        : '',
-      result.registrationConflicts.length > 0
-        ? `Existing registrations were kept for: ${result.registrationConflicts.join(', ')}.`
-        : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-
-    if (
-      result.missingEntries.length > 0 ||
-      result.skippedConflicts > 0 ||
-      result.registrationConflicts.length > 0
-    ) {
-      const missing =
-        result.missingEntries.length > 0
-          ? ` Could not register component entries: ${result.missingEntries.join(', ')}.`
-          : '';
-      void vscode.window.showWarningMessage(`${summary}${missing}`);
-    } else {
-      void vscode.window.showInformationMessage(summary);
-    }
-  } catch (error) {
-    void vscode.window.showErrorMessage(`Could not configure the MAUI library: ${String(error)}`);
-  }
 }
 
 function outputDirectory(root: string): string {
@@ -2252,7 +1938,7 @@ export function activate(context: vscode.ExtensionContext): void {
       await openCompatibilityReport(context, root, outputDirectory(root));
     });
     const setupMaui = vscode.commands.registerCommand('macle.configureMauiLibrary', () =>
-      configureMauiLibrary(context)
+      configureMauiLibrary(context, projectRoot)
     );
     const createProject = vscode.commands.registerCommand('macle.createProject', () =>
       createMacleProject()
