@@ -119,6 +119,11 @@
         "category": "Macle"
       },
       {
+        "command": "macle.restoreViteConfig",
+        "title": "Macle: Restore Vite Config from Backup",
+        "category": "Macle"
+      },
+      {
         "command": "macle.showWelcomePage",
         "title": "Macle: Show Welcome Page",
         "category": "Macle"

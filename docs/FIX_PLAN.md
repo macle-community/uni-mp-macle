@@ -12,7 +12,7 @@
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
 | P1 (high) | 6 | 6 | 0 | `fix/review-p1-issues` |
-| P2 (quarter) | 8 | 4 | 4 | `fix/review-p2-issues` |
+| P2 (quarter) | 8 | 5 | 3 | `fix/review-p2-issues` |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
 ---
@@ -176,7 +176,7 @@
 | P2-2 | Duplicated sources of truth | `template.ts` vs `runtime-patches.ts`; `index.ts` vs `h5-assets.ts`; `adapters/auth.ts` vs `h5/bridge.ts` | One canonical module per concern (event names, outDir resolution, auth normalization) | ✅ Done (`fix/review-p2-issues`) |
 | P2-3 | Error swallowing misleads report | `asset-pipeline.ts:64`; `reporter.ts:208–210`; `script.ts:122–126` | Invalid JSON → `status: 3` finding; Babel failure → `status: 3` finding, not silent passthrough | ✅ Done (`fix/review-p2-issues`) |
 | P2-4 | Non-reproducible builds (`Date.now()` appid) | `h5/index.ts:36` | Derive `appid` from hash of project name | ✅ Done (`fix/review-p2-issues`) |
-| P2-5 | Non-atomic vite-config writes (no undo) | `vscode/src/platform-adapters/fs/vite-config-injector.ts` | Write to temp + `rename`, or VS Code `WorkspaceEdit` API | Not started |
+| P2-5 | Non-atomic vite-config writes (no undo) | `vscode/src/platform-adapters/fs/vite-config-injector.ts` | Write to temp + `rename`; back up before edit; add restore command | ✅ Done (`fix/review-p2-issues`) |
 | P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize key list before loop; decode `Uint8Array`/`Buffer` sources as UTF-8 | ✅ Done (`fix/review-p2-issues`) |
 | P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly when a rule initializer doesn’t evaluate in vm sandbox | Not started |
 | P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | Not started |
@@ -224,6 +224,20 @@
 - New integration test builds the H5 bundle twice with the same project name and asserts both appids are equal and match `/^macle_h5_[0-9a-f]{8}$/`.
 - Manually confirmed two runs both yield `macle_h5_2c503684`.
 - Gates: build ✅, typecheck ✅, lint ✅, tests 49/49 ✅.
+
+### P2-5 — Fixed and verified (`fix/review-p2-issues`)
+
+**Root cause:** `vite-config-injector.ts` rewrote the user's `vite.config.*` with `fs.writeFileSync(configPath, updated)` — a non-atomic in-place write with no backup. Two failure modes: a crash/disk-full mid-write left a half-written config, and there was no way to undo the regex-based injection.
+
+**Fix:**
+- `atomicWriteFileSync()` — writes to a sibling `.<name>.<pid>.<ts>.tmp` then `renameSync`s over the target, so a partial write can never clobber the original. Temp file is removed on failure.
+- `backupConfigFile()` — copies the pristine config to `<config>.macle-backup` **once**, before the first modification. A later run never overwrites the pristine copy with an already-injected version.
+- `restoreConfigFromBackup()` / `restoreProjectViteConfig()` — restore from that backup atomically.
+- New command **`Macle: Restore Vite Config from Backup`** (`macle.restoreViteConfig`) so the undo is reachable from the palette, not just programmatically.
+
+**Verification:**
+- New tests in `tests/unit/project-and-vite.test.cjs`: atomic write leaves only the target file (no `.tmp` leak); backup snapshots once and survives a second `backupConfigFile` call; `restoreConfigFromBackup` reverts injected text and is a no-op with no backup.
+- Gates: build ✅, typecheck ✅, typecheck:vscode ✅, build:vscode ✅, lint ✅, tests 57/57 ✅.
 
 ### P2-6 — Fixed and verified (`fix/review-p2-issues`)
 

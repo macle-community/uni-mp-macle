@@ -6,6 +6,7 @@ import {
   configureRunAndDebug,
   createMacleProject,
   detectProjectFramework,
+  restoreProjectViteConfig,
 } from '../../platform-adapters/fs/project';
 import { startPureMacleWatcher } from '../../platform-adapters/fs/watchers';
 import {
@@ -169,6 +170,16 @@ export function registerMacleCommands(
       if (!root) return;
       startPureMacleWatcher(root, context, container.watcherHost);
       await container.notifier.info(`Pure Macle file watcher active for ${root}`);
+    }),
+    vscode.commands.registerCommand('macle.restoreViteConfig', async () => {
+      const root = await requireRoot('Open a project folder first.');
+      if (!root) return;
+      const restored = restoreProjectViteConfig(root);
+      if (restored) {
+        await container.notifier.info(`Restored ${restored} from its Macle backup.`);
+      } else {
+        await container.notifier.info('No Vite config backup was found to restore.');
+      }
     }),
   ];
 }

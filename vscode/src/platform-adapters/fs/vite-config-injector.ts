@@ -18,6 +18,65 @@ function pluginConfigPath(root: string): string | undefined {
   return undefined;
 }
 
+/** Suffix used for the one-time backup of a user's config before we modify it. */
+const BACKUP_SUFFIX = '.macle-backup';
+
+/**
+ * Writes `content` to `filePath` atomically: the bytes go to a sibling temp file which
+ * is then renamed over the target. A crash or a full disk mid-write therefore leaves the
+ * user's original config intact instead of a half-written file.
+ */
+export function atomicWriteFileSync(filePath: string, content: string): void {
+  const dir = path.dirname(filePath);
+  const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } catch (error) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // Best-effort cleanup; the original error is the one worth surfacing.
+    }
+    throw error;
+  }
+}
+
+/**
+ * Copies the user's config to `<config>.macle-backup` before we modify it. The backup is
+ * written at most once so a later run never overwrites the pristine original with an
+ * already-injected version.
+ *
+ * @returns the backup path, or `undefined` when the file did not exist.
+ */
+export function backupConfigFile(filePath: string): string | undefined {
+  if (!fs.existsSync(filePath)) return undefined;
+  const backupPath = `${filePath}${BACKUP_SUFFIX}`;
+  if (!fs.existsSync(backupPath)) {
+    fs.copyFileSync(filePath, backupPath);
+  }
+  return backupPath;
+}
+
+/** Restores a config from its `.macle-backup` copy, if one exists. */
+export function restoreConfigFromBackup(filePath: string): boolean {
+  const backupPath = `${filePath}${BACKUP_SUFFIX}`;
+  if (!fs.existsSync(backupPath)) return false;
+  atomicWriteFileSync(filePath, fs.readFileSync(backupPath, 'utf8'));
+  return true;
+}
+
+/**
+ * Restores the project's Vite config from the backup Macle took before injecting itself.
+ *
+ * @returns the restored config path, or `undefined` when no backup exists.
+ */
+export function restoreProjectViteConfig(root: string): string | undefined {
+  const configPath = pluginConfigPath(root);
+  if (!configPath) return undefined;
+  return restoreConfigFromBackup(configPath) ? configPath : undefined;
+}
+
 function replaceQuotedImport(statement: string, quote: string, pluginImport: string): string {
   const qStart = statement.indexOf(quote);
   const qEnd = statement.lastIndexOf(quote);
@@ -107,7 +166,7 @@ export function configureProject(root: string, silent = false): string | undefin
     if (!configPath) {
       const newConfigPath = path.join(root, 'vite.config.mjs');
       const source = `import { defineConfig } from 'vite';\nimport macleUniPlugin from ${JSON.stringify(pluginImport)};\n\nexport default defineConfig({\n  plugins: [macleUniPlugin({ sourceMaps: true, isAutoOpenReport: false })],\n});\n`;
-      fs.writeFileSync(newConfigPath, source, 'utf8');
+      atomicWriteFileSync(newConfigPath, source);
       return newConfigPath;
     }
 
@@ -122,7 +181,12 @@ export function configureProject(root: string, silent = false): string | undefin
       }
       return undefined;
     }
-    if (updated !== original) fs.writeFileSync(configPath, updated, 'utf8');
+    if (updated !== original) {
+      // Keep a pristine copy so the user can undo the regex-based edit, and so a
+      // failed write cannot leave their config half-written.
+      backupConfigFile(configPath);
+      atomicWriteFileSync(configPath, updated);
+    }
     return configPath;
   } catch (error) {
     if (!silent) {

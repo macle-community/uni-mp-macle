@@ -6,7 +6,12 @@ const path = require('node:path');
 const { loadTsModule } = require('../helpers/load-ts-module.cjs');
 
 const { detectProjectFramework } = loadTsModule('vscode/src/platform-adapters/fs/project-detection.ts');
-const { addPluginToConfig } = loadTsModule('vscode/src/platform-adapters/fs/vite-config-injector.ts', {
+const {
+  addPluginToConfig,
+  atomicWriteFileSync,
+  backupConfigFile,
+  restoreConfigFromBackup,
+} = loadTsModule('vscode/src/platform-adapters/fs/vite-config-injector.ts', {
   vscode: { window: {} },
 });
 const {
@@ -70,4 +75,56 @@ test('json-config-utils parses JSONC, merges arrays, and builds framework launch
   );
   assert.equal(merged.length, 2);
   assert.equal(buildTaskConfigurations('uni-vue', 'demo')[0].label, 'Macle: Start Vue H5');
+});
+
+test('atomicWriteFileSync replaces a file without leaving temp files behind', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macle-atomic-'));
+  try {
+    const target = path.join(dir, 'vite.config.ts');
+    fs.writeFileSync(target, 'original', 'utf8');
+
+    atomicWriteFileSync(target, 'updated');
+    assert.equal(fs.readFileSync(target, 'utf8'), 'updated');
+
+    // Only the target must remain — any `.tmp` sibling would mean a leak.
+    assert.deepEqual(fs.readdirSync(dir), ['vite.config.ts']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('backupConfigFile snapshots the original once and restoreConfigFromBackup reverts edits', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macle-backup-'));
+  try {
+    const configPath = path.join(dir, 'vite.config.ts');
+    const pristine = 'import { defineConfig } from "vite";\n';
+    fs.writeFileSync(configPath, pristine, 'utf8');
+
+    const backupPath = backupConfigFile(configPath);
+    assert.equal(backupPath, `${configPath}.macle-backup`);
+    assert.equal(fs.readFileSync(backupPath, 'utf8'), pristine);
+
+    // Simulate the regex injection, then a second backup attempt.
+    atomicWriteFileSync(configPath, `${pristine}injected\n`);
+    backupConfigFile(configPath);
+    // The second call must not overwrite the pristine backup with the injected text.
+    assert.equal(fs.readFileSync(backupPath, 'utf8'), pristine);
+
+    assert.equal(restoreConfigFromBackup(configPath), true);
+    assert.equal(fs.readFileSync(configPath, 'utf8'), pristine);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('restoreConfigFromBackup is a no-op when there is no backup', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'macle-nobackup-'));
+  try {
+    const configPath = path.join(dir, 'vite.config.ts');
+    fs.writeFileSync(configPath, 'untouched', 'utf8');
+    assert.equal(restoreConfigFromBackup(configPath), false);
+    assert.equal(fs.readFileSync(configPath, 'utf8'), 'untouched');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
