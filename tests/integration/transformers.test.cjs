@@ -403,3 +403,39 @@ test('transformJsToMacle renames local ma bindings so they do not shadow global 
   vm.runInNewContext(code, sandbox);
   assert.deepEqual(Array.from(captured.hooks), [1, 2, 3]);
 });
+
+test('transformWxmlToMaml handles > inside interpolations and quoted attributes without corrupting tags', () => {
+  // '>' inside {{ }} inside an attribute value must not end the tag early.
+  assert.equal(
+    transformWxmlToMaml('<view class="{{a > b}}" wx:if="{{x}}">t</view>'),
+    '<view class="{{a > b}}" ma:if="{{x}}">t</view>'
+  );
+  // '>' inside a quoted (non-interpolated) attribute value must not end the tag.
+  assert.equal(
+    transformWxmlToMaml('<view title="a > b" wx:if="{{x}}">t</view>'),
+    '<view title="a > b" ma:if="{{x}}">t</view>'
+  );
+});
+
+test('transformWxmlToMaml keeps nested braces and unterminated interpolations intact', () => {
+  // Nested object braces inside {{ }} must not terminate at the inner '}}'.
+  assert.equal(
+    transformWxmlToMaml('<view data-x="{{ {a:{b:1}} }}">t</view>'),
+    '<view data-x="{{ {a:{b:1}} }}">t</view>'
+  );
+  // An unterminated interpolation must be preserved verbatim (no crash, no truncation).
+  assert.equal(transformWxmlToMaml('<view>{{ unterminated'), '<view>{{ unterminated');
+});
+
+test('transformWxmlToMaml rewrites wx directives with > in interpolations end to end', () => {
+  const input = '<view wx:if="{{count > 0}}" bindlongpress="{{count > 2}}">x</view>';
+  assert.equal(
+    transformWxmlToMaml(input),
+    '<view ma:if="{{count > 0}}" bindlongpress="__macle_ev_longpress" data-macle-ev-longpress="{{count > 2}}">x</view>'
+  );
+  // A non-dynamic event keeps its inline handler while preserving the '>' in the expression.
+  assert.equal(
+    transformWxmlToMaml('<view bindcustom="{{a > b}}">x</view>'),
+    '<view bindcustom="{{a > b}}">x</view>'
+  );
+});

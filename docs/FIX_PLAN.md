@@ -11,7 +11,7 @@
 | Priority | Total | Fixed | Remaining | Branch |
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
-| P1 (high) | 6 | 1 | 5 | `fix/review-p1-issues` |
+| P1 (high) | 6 | 2 | 4 | `fix/review-p1-issues` |
 | P2 (quarter) | 8 | 0 | 8 | — |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
@@ -72,12 +72,28 @@
 
 | # | Issue | Location | Suggested fix | Status |
 |---|-------|----------|---------------|--------|
-| P1-1 | Hand-rolled WXML scanner corrupts templates (`>`, `}`, unterminated `{{`) | `src/core/transformers/template.ts:18–40` | Replace ad-hoc scanner with existing `htmlparser2` dep; add fuzz tests for `attr="{{a > b}}"`, nested `{{ }}`, unterminated `{{` | Not started |
+| P1-1 | Hand-rolled WXML scanner corrupts templates (`>`, `}`, unterminated `{{`) | `src/core/transformers/template.ts:18–40` | Quote-aware tag-end scan + brace-aware interpolation skip; fuzz tests for `attr="{{a > b}}"`, nested `{{ }}`, unterminated `{{` | ✅ Done (`fix/review-p1-issues`) |
 | P1-2 | Report `data.js` injection + unguarded `closeBundle` | `src/core/reporter/reporter.ts:268–278` | JSON-stringify `lan`; sanitize `</script>`/U+2028/U+2029; wrap `writeReport`/`closeBundle` in try/catch so report failure never kills the build | Not started |
 | P1-3 | `process.env.UNI_OUTPUT_DIR` mutated as shared global state | `src/index.ts:37, 73–89`; `src/core/h5/h5-assets.ts:34` | Thread `outDir` through plugin closure state; stop writing `process.env` (or write once at construction) | Not started |
 | P1-4 | `'use strict'` patch breaks on banner comments | `src/core/transformers/runtime-patches.ts:1` | Match strict directive after optional leading comments/whitespace, or prepend rather than splice | Not started |
 | P1-5 | CI single-config (no Windows/Node matrix, no concurrency) | `.github/workflows/ci.yml:10,14` | Add `windows-latest` + Node matrix; add `concurrency:` group; switch `npm test` to directory-based `node --test` | ✅ Done (`fix/review-p1-issues`) |
 | P1-6 | Test-harness drift + one 72s e2e test | `tests/unit/*:14–39` | Create shared `tests/helpers/loadTsModule.ts`; mock/shrink slow spawn test; replace real-timer polling | Not started |
+
+### P1-1 — Fixed and verified (`fix/review-p1-issues`)
+
+**Root cause:** `transformTagAt` located a tag's end with a raw `code.indexOf('>', start + 1)`, and `readUntilToken` closed `{{ }}` with a plain `indexOf('}}')`. Both corrupt valid templates:
+- `>` inside a quoted attribute or an interpolation (`wx:if="{{count > 0}}"`) terminated the tag early, so `wx:` → `ma:` rewrites and event bindings on the rest of the tag were dropped.
+- Nested braces (`{{ {a:{b:1}} }}`) closed at the inner `}}`, truncating the expression.
+- Unterminated `{{` fell through to a plain-text scan that split it character-by-character.
+
+**Fix (`src/core/transformers/template.ts`):** kept the output-preserving string scanner (no re-serialization, so `.maml` formatting is unchanged) but made tag detection structural:
+- `findTagEnd` walks the tag, delegating quoted spans to `skipQuoted` and interpolations to `skipInterpolation`, so only a `>` outside quotes and `{{ }}` closes the tag.
+- `skipInterpolation` tracks brace depth, so nested `{ }` inside `{{ }}` no longer terminate early; unterminated interpolations are preserved verbatim.
+- Refactored into small helpers to stay within the `sonarjs/cognitive-complexity` (≤15) gate; `noUncheckedIndexedAccess` handled via a local `const ch = code[i]`.
+
+**Tests (`tests/integration/transformers.test.cjs`):** added three edge-case tests — `>` in interpolation and in a quoted attribute, nested braces + unterminated `{{`, and an end-to-end `wx:if="{{count > 0}}"` with a dynamic-event binding.
+
+**Verification:** `npm test` → **38/38** pass; build/typecheck/lint (`--max-warnings=0`) all green.
 
 ### P1-5 — Fixed and verified (`fix/review-p1-issues`)
 

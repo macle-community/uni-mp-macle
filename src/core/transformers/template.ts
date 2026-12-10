@@ -33,8 +33,62 @@ function readUntilToken(code: string, start: number, prefixLen: number, closeTok
   return { text: code.slice(start, end + closeToken.length), nextIndex: end + closeToken.length };
 }
 
+/**
+ * Advances past a `{{ ... }}` interpolation starting at `index` when one begins there.
+ * Returns the index to continue scanning from (after the closing `}}`), or -1 when the
+ * current position does not open an interpolation.
+ */
+function skipInterpolation(code: string, index: number): number {
+  if (code[index] !== '{' || code[index + 1] !== '{') return -1;
+  let depth = 0;
+  let i = index;
+  while (i < code.length) {
+    if (code[i] === '{' && code[i + 1] === '{') {
+      depth++;
+      i += 2;
+    } else if (code[i] === '}' && code[i + 1] === '}' && depth > 0) {
+      depth--;
+      i += 2;
+    } else {
+      i++;
+    }
+  }
+  return i;
+}
+
+/**
+ * Finds the index of the `>` that closes the tag starting at `start`, ignoring any
+ * `>` that appears inside a quoted attribute value or inside a `{{ ... }}` interpolation.
+ * Returns -1 when the tag is unterminated.
+ */
+function findTagEnd(code: string, start: number): number {
+  let i = start + 1;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === '"' || ch === "'") {
+      i = skipQuoted(code, i, ch);
+      continue;
+    }
+    if (code[i] === '{' && code[i + 1] === '{') {
+      i = skipInterpolation(code, i);
+      continue;
+    }
+    if (code[i] === '>') return i;
+    i++;
+  }
+  return -1;
+}
+
+/** Returns the index just after the closing quote, or code.length if unterminated. */
+function skipQuoted(code: string, quoteIndex: number, quote: string): number {
+  for (let i = quoteIndex + 1; i < code.length; i++) {
+    if (code[i] === quote) return i + 1;
+  }
+  return code.length;
+}
+
 function transformTagAt(code: string, start: number): { text: string; nextIndex: number } {
-  const end = code.indexOf('>', start + 1);
+  const end = findTagEnd(code, start);
   if (end === -1) {
     return { text: code.slice(start), nextIndex: code.length };
   }
