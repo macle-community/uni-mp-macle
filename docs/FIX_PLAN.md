@@ -11,7 +11,7 @@
 | Priority | Total | Fixed | Remaining | Branch |
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
-| P1 (high) | 6 | 5 | 1 | `fix/review-p1-issues` |
+| P1 (high) | 6 | 6 | 0 | `fix/review-p1-issues` |
 | P2 (quarter) | 8 | 0 | 8 | — |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
@@ -77,7 +77,7 @@
 | P1-3 | `process.env.UNI_OUTPUT_DIR` mutated as shared global state | `src/index.ts:37, 73–89`; `src/core/h5/h5-assets.ts:34` | Thread `outDir` through plugin closure state; stop writing `process.env` (or write once at construction) | ✅ Done (`fix/review-p1-issues`) |
 | P1-4 | `'use strict'` patch breaks on banner comments | `src/core/transformers/runtime-patches.ts:1` | Match strict directive after optional leading comments/whitespace, or prepend rather than splice | ✅ Done (`fix/review-p1-issues`) |
 | P1-5 | CI single-config (no Windows/Node matrix, no concurrency) | `.github/workflows/ci.yml:10,14` | Add `windows-latest` + Node matrix; add `concurrency:` group; switch `npm test` to directory-based `node --test` | ✅ Done (`fix/review-p1-issues`) |
-| P1-6 | Test-harness drift + one 72s e2e test | `tests/unit/*:14–39` | Create shared `tests/helpers/loadTsModule.ts`; mock/shrink slow spawn test; replace real-timer polling | Not started |
+| P1-6 | Test-harness drift + one 72s e2e test | `tests/unit/*:14–39` | Create shared `tests/helpers/loadTsModule.ts`; mock/shrink slow spawn test; replace real-timer polling | ✅ Done (`fix/review-p1-issues`) |
 
 ### P1-1 — Fixed and verified (`fix/review-p1-issues`)
 
@@ -126,6 +126,23 @@
 **Tests (`tests/unit/plugin-outdir.test.cjs`, new):** assert `config()` yields the `mp-macle`/`h5-macle` out dir **and** leaves `process.env.UNI_OUTPUT_DIR` untouched (including that an unset var stays unset).
 
 **Verification:** `npm test` → **46/46** pass; build/typecheck/lint green.
+
+### P1-6 — Fixed and verified (`fix/review-p1-issues`)
+
+**Root cause:** Six unit-test files each defined their own `loadTsModule` with subtle drift (some resolved relative imports through `createRequire`, some through the ambient `require`; sandbox globals differed — `setTimeout`, `process`, `Buffer`). One variant also failed to memoize, so `createFrameworkBuildStrategies` transitively re-transformed **~1,799 modules per call**, making that single test take **~3.9s** and inflate the whole suite to ~4.4s.
+
+**Fix:**
+- Added shared `tests/helpers/load-ts-module.cjs`:
+  - Single implementation with consistent sandbox globals (`process`, `Buffer`, `console`, timers) and an `extraGlobals` hook.
+  - **Memoized per absolute path *and* mock identity**, plus correct `./`/`../` resolution (tries `.ts`, `.tsx`, `/index.ts`), so a mocked module is never silently bypassed into the real dependency graph.
+  - Exposes `repoRoot` for callers that need it.
+- Migrated all six test files to the shared helper; removed the duplicated `loadTsModule` definitions and now-unused `vm`/`esbuild` imports.
+
+**Result:**
+- Slow `createFrameworkBuildStrategies` test: **~3,900ms → ~95ms** (1,799 → 34 modules).
+- Full unit+integration+e2e suite: **~4.4s → ~0.7s**, still **46/46** passing.
+
+**Verification:** build/typecheck/lint green; `npm test` 46/46 in <1s.
 
 ### P1-5 — Fixed and verified (`fix/review-p1-issues`)
 

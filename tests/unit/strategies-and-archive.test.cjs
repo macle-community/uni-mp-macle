@@ -1,40 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { createRequire } = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
-const vm = require('node:vm');
-const esbuild = require('esbuild');
-
-function loadTsModule(relPath, mocks = {}) {
-  const fullPath = path.resolve(__dirname, '../..', relPath);
-  const source = fs.readFileSync(fullPath, 'utf8');
-  const { code } = esbuild.transformSync(source, { loader: 'ts', format: 'cjs' });
-  const mod = { exports: {} };
-  const localRequire = createRequire(fullPath);
-  const customRequire = (id) => {
-    if (Object.prototype.hasOwnProperty.call(mocks, id)) return mocks[id];
-    if (id.startsWith('./') || id.startsWith('../')) {
-      const candidate = path.resolve(path.dirname(fullPath), id);
-      const tsPath = `${candidate}.ts`;
-      if (fs.existsSync(tsPath)) {
-        return loadTsModule(path.relative(path.resolve(__dirname, '../..'), tsPath), mocks);
-      }
-    }
-    return localRequire(id);
-  };
-  vm.runInNewContext(code, {
-    module: mod,
-    exports: mod.exports,
-    require: customRequire,
-    __filename: fullPath,
-    __dirname: path.dirname(fullPath),
-    process,
-    Buffer,
-  });
-  return mod.exports;
-}
+const { loadTsModule } = require('../helpers/load-ts-module.cjs');
 
 const { detectArchiveSignature, hasZipSignature } = loadTsModule(
   'vscode/src/platform-adapters/process/archive-signature.ts'

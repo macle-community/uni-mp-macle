@@ -1,24 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const esbuild = require('esbuild');
-
-function loadTsModule(relPath) {
-  const fullPath = path.resolve(__dirname, '../..', relPath);
-  const source = fs.readFileSync(fullPath, 'utf8');
-  const { code } = esbuild.transformSync(source, { loader: 'ts', format: 'cjs' });
-  const mod = { exports: {} };
-  vm.runInNewContext(code, {
-    module: mod,
-    exports: mod.exports,
-    require,
-    __filename: fullPath,
-    __dirname: path.dirname(fullPath),
-  });
-  return mod.exports;
-}
+const { loadTsModule } = require('../helpers/load-ts-module.cjs');
 
 const { BuildCoordinator } = loadTsModule('vscode/src/platform-adapters/process/build-coordinator.ts');
 const { SimulatorService } = loadTsModule('vscode/src/platform-adapters/simulator/simulator-service.ts');

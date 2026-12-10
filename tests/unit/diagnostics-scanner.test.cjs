@@ -1,25 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const esbuild = require('esbuild');
-
-function loadTsModule(relPath) {
-  const fullPath = path.resolve(__dirname, '../..', relPath);
-  const source = fs.readFileSync(fullPath, 'utf8');
-  const { code } = esbuild.transformSync(source, { loader: 'ts', format: 'cjs' });
-  const mod = { exports: {} };
-  vm.runInNewContext(code, {
-    module: mod,
-    exports: mod.exports,
-    require,
-    __filename: fullPath,
-    __dirname: path.dirname(fullPath),
-    process,
-  });
-  return mod.exports;
-}
+const { loadTsModule } = require('../helpers/load-ts-module.cjs');
 
 const { disabledLines, scriptBlocksFromText, vueSectionAt } = loadTsModule(
   'vscode/src/apps/vscode/conditional-blocks.ts'
