@@ -99,3 +99,32 @@ test('MacleReporter records template, script, and json compatibility accurately'
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('MacleReporter sanitizes data.js so report data cannot break out of the script', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'macle-reporter-inject-'));
+  try {
+    const reporter = new MacleReporter(
+      { apis: {}, components: {}, globalconfig: {}, pageconfig: {} },
+      {
+        isAutoOpenReport: false,
+        lan: 'zh";</script><script>alert(1)</script>',
+        viewTemplateDir: path.join(tmpDir, 'missing-view-dir'),
+      }
+    );
+
+    // Project name flows into the payload; make it a hostile string too.
+    reporter.recordTemplate('pages/index/index.wxml', '<view></view>');
+    await reporter.writeReport(tmpDir, tmpDir);
+
+    const dataJs = fs.readFileSync(path.join(tmpDir, 'macle-report/report/js/data.js'), 'utf8');
+    assert.ok(!dataJs.includes('</script>'), 'data.js must not contain a literal </script>');
+    assert.ok(!dataJs.includes('<script>'), 'data.js must not contain a literal <script>');
+
+    // The payload must still evaluate to the original value (escaping is loss-free).
+    const sandbox = { window: {} };
+    vm.runInNewContext(dataJs, sandbox);
+    assert.equal(sandbox.window.ideLan, 'zh";</script><script>alert(1)</script>');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

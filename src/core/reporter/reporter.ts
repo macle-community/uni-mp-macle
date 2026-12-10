@@ -32,6 +32,19 @@ const UNI_RUNTIME_APIS = new Set([
   'createIndependentSubpackageApp',
 ]);
 
+/**
+ * Escapes a JSON string so it can be embedded safely inside an inline `<script>` / `.js`
+ * payload: prevents `</script>` breakouts and neutralizes JS line/paragraph separators
+ * (U+2028/U+2029) that are valid in JSON but illegal in older JS string literals.
+ */
+function sanitizeForInlineScript(json: string): string {
+  return json
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 class MacleReporter {
   private readonly catalog: RuleCatalog;
   private readonly isAutoOpen: boolean;
@@ -265,7 +278,7 @@ class MacleReporter {
     }
 
     const dataJsPath = path.join(jsDir, 'data.js');
-    const dataJsContent = `window.pageData = ${JSON.stringify(reportPayload)};window.ideLan="${this.lan}";`;
+    const dataJsContent = `window.pageData = ${sanitizeForInlineScript(JSON.stringify(reportPayload))};window.ideLan=${sanitizeForInlineScript(JSON.stringify(this.lan))};`;
     fs.writeFileSync(dataJsPath, dataJsContent, 'utf8');
 
     console.log(formatConsoleReportSummary(concept));

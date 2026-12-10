@@ -11,7 +11,7 @@
 | Priority | Total | Fixed | Remaining | Branch |
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
-| P1 (high) | 6 | 2 | 4 | `fix/review-p1-issues` |
+| P1 (high) | 6 | 3 | 3 | `fix/review-p1-issues` |
 | P2 (quarter) | 8 | 0 | 8 | — |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
@@ -73,7 +73,7 @@
 | # | Issue | Location | Suggested fix | Status |
 |---|-------|----------|---------------|--------|
 | P1-1 | Hand-rolled WXML scanner corrupts templates (`>`, `}`, unterminated `{{`) | `src/core/transformers/template.ts:18–40` | Quote-aware tag-end scan + brace-aware interpolation skip; fuzz tests for `attr="{{a > b}}"`, nested `{{ }}`, unterminated `{{` | ✅ Done (`fix/review-p1-issues`) |
-| P1-2 | Report `data.js` injection + unguarded `closeBundle` | `src/core/reporter/reporter.ts:268–278` | JSON-stringify `lan`; sanitize `</script>`/U+2028/U+2029; wrap `writeReport`/`closeBundle` in try/catch so report failure never kills the build | Not started |
+| P1-2 | Report `data.js` injection + unguarded `closeBundle` | `src/core/reporter/reporter.ts:268–278` | JSON-stringify `lan`; sanitize `</script>`/U+2028/U+2029; wrap `writeReport`/`closeBundle` in try/catch so report failure never kills the build | ✅ Done (`fix/review-p1-issues`) |
 | P1-3 | `process.env.UNI_OUTPUT_DIR` mutated as shared global state | `src/index.ts:37, 73–89`; `src/core/h5/h5-assets.ts:34` | Thread `outDir` through plugin closure state; stop writing `process.env` (or write once at construction) | Not started |
 | P1-4 | `'use strict'` patch breaks on banner comments | `src/core/transformers/runtime-patches.ts:1` | Match strict directive after optional leading comments/whitespace, or prepend rather than splice | Not started |
 | P1-5 | CI single-config (no Windows/Node matrix, no concurrency) | `.github/workflows/ci.yml:10,14` | Add `windows-latest` + Node matrix; add `concurrency:` group; switch `npm test` to directory-based `node --test` | ✅ Done (`fix/review-p1-issues`) |
@@ -94,6 +94,18 @@
 **Tests (`tests/integration/transformers.test.cjs`):** added three edge-case tests — `>` in interpolation and in a quoted attribute, nested braces + unterminated `{{`, and an end-to-end `wx:if="{{count > 0}}"` with a dynamic-event binding.
 
 **Verification:** `npm test` → **38/38** pass; build/typecheck/lint (`--max-warnings=0`) all green.
+
+### P1-2 — Fixed and verified (`fix/review-p1-issues`)
+
+**Root cause:** `data.js` was written as `window.pageData = ${JSON.stringify(payload)};window.ideLan="${this.lan}";`. Two problems: the `lan` value was interpolated into a string literal **without** JSON-encoding (quote/backslash injection), and neither the payload nor `lan` escaped `</script>` or U+2028/U+2029 — so a hostile/odd file name, project name, or language setting could break out of the inline script. Separately, `closeBundle` awaited `writeReport` unguarded, so any report I/O error failed the whole build after artifacts were already emitted.
+
+**Fix:**
+- Added `sanitizeForInlineScript()` in `reporter.ts`: escapes `<`/`>` to `\u003c`/`\u003e` (kills `</script>` breakouts) and `\u2028`/`\u2029`. Applied to **both** `pageData` and `ideLan`, with `ideLan` now `JSON.stringify`-encoded instead of raw interpolation.
+- Wrapped `reporter.writeReport(...)` in `closeBundle` (`src/index.ts`) in try/catch: a failed report logs `[uni-macle] Failed to write compatibility report: …` and never fails the build.
+
+**Test (`tests/unit/reporter-and-rules.test.cjs`):** hostile `lan` (`";` + `</script><script>alert(1)</script>`); asserts `data.js` contains no literal `<script>`/`</script>` and that evaluating it still yields the exact original string (escaping is loss-free).
+
+**Verification:** `npm test` → **39/39** pass; build/typecheck/lint green.
 
 ### P1-5 — Fixed and verified (`fix/review-p1-issues`)
 

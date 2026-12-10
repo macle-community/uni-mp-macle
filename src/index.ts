@@ -133,7 +133,12 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): MacleVitePlugin {
     async closeBundle() {
       if (!resolvedOutDir) return;
       moveLeakedWeixinFiles(entryDir, resolvedOutDir);
-      await reporter.writeReport(entryDir, resolvedOutDir);
+      try {
+        await reporter.writeReport(entryDir, resolvedOutDir);
+      } catch (error) {
+        // A failed report must never fail the build; compiled artifacts are already emitted.
+        console.error(`[uni-macle] Failed to write compatibility report: ${String(error)}`);
+      }
     },
   };
 
