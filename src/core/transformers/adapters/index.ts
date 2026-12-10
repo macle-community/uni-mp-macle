@@ -52,3 +52,13 @@ const API_ADAPTER_MAP: Record<string, string> = {
 export function getWxApiAdapterSource(apiName: string): string | undefined {
   return API_ADAPTER_MAP[apiName];
 }
+
+/**
+ * Every generated adapter snippet, keyed by the API it adapts.
+ *
+ * Exposed so a unit test can parse each snippet with Babel: these are JavaScript
+ * templates embedded in TypeScript strings, so nothing else type-checks or even
+ * tokenizes them before they are injected into a user's bundle. A syntax error here
+ * would only surface as a broken build in the user's project.
+ */
+export const WX_API_ADAPTER_SOURCES: Readonly<Record<string, string>> = API_ADAPTER_MAP;

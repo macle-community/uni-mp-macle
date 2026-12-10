@@ -12,7 +12,7 @@
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
 | P1 (high) | 6 | 6 | 0 | `fix/review-p1-issues` |
-| P2 (quarter) | 8 | 6 | 2 | `fix/review-p2-issues` |
+| P2 (quarter) | 8 | 7 | 1 | `fix/review-p2-issues` |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
 ---
@@ -172,7 +172,7 @@
 
 | # | Issue | Location | Suggested fix | Status |
 |---|-------|----------|---------------|--------|
-| P2-1 | ~350 lines of runtime JS as string literals, unvalidated | `runtime-patches.ts`, `adapters/*.ts` | Move to real `.js` files loaded at build time (esbuild is a devDep), or add unit test that `babel.parseSync`s each string | Not started |
+| P2-1 | ~350 lines of runtime JS as string literals, unvalidated | `runtime-patches.ts`, `adapters/*.ts` | Add unit test that `babel.parseSync`s every generated snippet (chosen over `.js` files because snippets are parameterised) | ✅ Done (`fix/review-p2-issues`) |
 | P2-2 | Duplicated sources of truth | `template.ts` vs `runtime-patches.ts`; `index.ts` vs `h5-assets.ts`; `adapters/auth.ts` vs `h5/bridge.ts` | One canonical module per concern (event names, outDir resolution, auth normalization) | ✅ Done (`fix/review-p2-issues`) |
 | P2-3 | Error swallowing misleads report | `asset-pipeline.ts:64`; `reporter.ts:208–210`; `script.ts:122–126` | Invalid JSON → `status: 3` finding; Babel failure → `status: 3` finding, not silent passthrough | ✅ Done (`fix/review-p2-issues`) |
 | P2-4 | Non-reproducible builds (`Date.now()` appid) | `h5/index.ts:36` | Derive `appid` from hash of project name | ✅ Done (`fix/review-p2-issues`) |
@@ -180,6 +180,19 @@
 | P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize key list before loop; decode `Uint8Array`/`Buffer` sources as UTF-8 | ✅ Done (`fix/review-p2-issues`) |
 | P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly on sandbox/categorization/zero-rule failures; move hand-maintained rules to `rule-supplements.ts` so regeneration is lossless | ✅ Done (`fix/review-p2-issues`) |
 | P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | Not started |
+
+### P2-1 — Fixed and verified (`fix/review-p2-issues`)
+
+**Root cause:** Roughly 350 lines of runtime JavaScript ship to users as TypeScript template literals — the `wx.*` API adapters, the selector-query/page patch, and the H5 runtime bridge. TypeScript never parses the *contents* of a template literal, and the adapters are assembled by interpolating fragments (`AUTH_SCOPES_DEFAULT_JS`, `macleDynamicEventNamesJs()`, …). A stray brace, or an interpolation resolving to an invalid fragment, therefore produced no error anywhere until the code was injected into a user's bundle and their build broke.
+
+**Fix:** Chose the plan's validation option over moving the code to `.js` files, because the snippets are genuinely parameterised (auth fragments, event list) and would otherwise need a build step to reassemble. Added two small exports so the snippets are reachable from tests, plus a test that parses every one with Babel — the same parser that consumes them at build time:
+- `WX_API_ADAPTER_SOURCES` — the full adapter registry.
+- `MACLE_PAGE_PATCH_SOURCE` — the generated page patch.
+
+**Verification:**
+- New `tests/unit/runtime-snippets-parse.test.cjs` (3 cases) Babel-parses every adapter, both runtime patches, and the H5 bridge; it also asserts the page patch embeds the canonical event-name array, so the P2-2 single-source-of-truth wiring cannot silently regress.
+- Confirmed the guard is real: `babel.parseSync('(function(){ if(')` throws `Unexpected token`, i.e. a broken snippet now fails `npm test` instead of shipping.
+- Gates: build ✅, typecheck ✅, lint ✅, tests 65/65 ✅.
 
 ### P2-2 — Fixed and verified (`fix/review-p2-issues`)
 

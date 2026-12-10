@@ -154,6 +154,13 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
   return Component(opts);
 })`;
 
+/**
+ * The generated page-patch source, exposed for the syntax-validation test. Like the
+ * adapter snippets this is JavaScript held in a TypeScript template literal, so only a
+ * parser can catch a mistake in it.
+ */
+export const MACLE_PAGE_PATCH_SOURCE: string = MACLE_PAGE_PATCH_FN;
+
 export function wrapComponentCall(astPath: NodePath<BabelTypes.CallExpression>): boolean {
   const { callee, arguments: args } = astPath.node;
   const firstArg = args[0];
