@@ -30,12 +30,9 @@ const STATIC_DIR = 'static';
 function resolveMacleOutDir(forceMacleOutDir = false): string {
   if (process.env.UNI_CUSTOM_PLATFORM === 'mp-macle' || forceMacleOutDir) {
     const mode = process.env.NODE_ENV === 'production' ? 'build' : 'dev';
-    const targetDir = process.env.UNI_OUTPUT_DIR
+    return process.env.UNI_OUTPUT_DIR
       ? process.env.UNI_OUTPUT_DIR.replace(/mp-weixin([\\/]?)$/, 'mp-macle$1')
       : path.resolve(process.cwd(), `dist/${mode}/mp-macle`);
-
-    process.env.UNI_OUTPUT_DIR = targetDir;
-    return targetDir;
   }
   return '';
 }

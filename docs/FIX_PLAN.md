@@ -11,7 +11,7 @@
 | Priority | Total | Fixed | Remaining | Branch |
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
-| P1 (high) | 6 | 4 | 2 | `fix/review-p1-issues` |
+| P1 (high) | 6 | 5 | 1 | `fix/review-p1-issues` |
 | P2 (quarter) | 8 | 0 | 8 | — |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
@@ -74,7 +74,7 @@
 |---|-------|----------|---------------|--------|
 | P1-1 | Hand-rolled WXML scanner corrupts templates (`>`, `}`, unterminated `{{`) | `src/core/transformers/template.ts:18–40` | Quote-aware tag-end scan + brace-aware interpolation skip; fuzz tests for `attr="{{a > b}}"`, nested `{{ }}`, unterminated `{{` | ✅ Done (`fix/review-p1-issues`) |
 | P1-2 | Report `data.js` injection + unguarded `closeBundle` | `src/core/reporter/reporter.ts:268–278` | JSON-stringify `lan`; sanitize `</script>`/U+2028/U+2029; wrap `writeReport`/`closeBundle` in try/catch so report failure never kills the build | ✅ Done (`fix/review-p1-issues`) |
-| P1-3 | `process.env.UNI_OUTPUT_DIR` mutated as shared global state | `src/index.ts:37, 73–89`; `src/core/h5/h5-assets.ts:34` | Thread `outDir` through plugin closure state; stop writing `process.env` (or write once at construction) | Not started |
+| P1-3 | `process.env.UNI_OUTPUT_DIR` mutated as shared global state | `src/index.ts:37, 73–89`; `src/core/h5/h5-assets.ts:34` | Thread `outDir` through plugin closure state; stop writing `process.env` (or write once at construction) | ✅ Done (`fix/review-p1-issues`) |
 | P1-4 | `'use strict'` patch breaks on banner comments | `src/core/transformers/runtime-patches.ts:1` | Match strict directive after optional leading comments/whitespace, or prepend rather than splice | ✅ Done (`fix/review-p1-issues`) |
 | P1-5 | CI single-config (no Windows/Node matrix, no concurrency) | `.github/workflows/ci.yml:10,14` | Add `windows-latest` + Node matrix; add `concurrency:` group; switch `npm test` to directory-based `node --test` | ✅ Done (`fix/review-p1-issues`) |
 | P1-6 | Test-harness drift + one 72s e2e test | `tests/unit/*:14–39` | Create shared `tests/helpers/loadTsModule.ts`; mock/shrink slow spawn test; replace real-timer polling | Not started |
@@ -116,6 +116,16 @@
 **Tests (`tests/unit/runtime-patches.test.cjs`, new):** directive-first, banner-comment-before-directive (the regression), no-directive prepend, and the `createSelectorQuery`-absent no-op.
 
 **Verification:** `npm test` → **43/43** pass; build/typecheck/lint green.
+
+### P1-3 — Fixed and verified (`fix/review-p1-issues`)
+
+**Root cause:** Both `resolveMacleOutDir` (`src/index.ts`) and `resolveH5OutDir` (`src/core/h5/h5-assets.ts`) **wrote** the derived path back into `process.env.UNI_OUTPUT_DIR`. Since `config()` calls the resolver on every invocation, the env var was mutated at plugin init and again per config resolution — a process-wide side effect observed by other plugins and Vite internals, and a source of order-dependent bugs.
+
+**Fix:** both resolvers are now **pure** — they compute the out dir (from `UNI_OUTPUT_DIR` if present, otherwise the `dist/<mode>/<platform>` default) and **return** it. The value already flows through plugin closure state (`resolvedOutDir`, `config()`'s local `outDir`, and `reportPayload`), so nothing relied on the env write.
+
+**Tests (`tests/unit/plugin-outdir.test.cjs`, new):** assert `config()` yields the `mp-macle`/`h5-macle` out dir **and** leaves `process.env.UNI_OUTPUT_DIR` untouched (including that an unset var stays unset).
+
+**Verification:** `npm test` → **46/46** pass; build/typecheck/lint green.
 
 ### P1-5 — Fixed and verified (`fix/review-p1-issues`)
 
