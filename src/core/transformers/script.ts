@@ -105,7 +105,10 @@ function createWxMacleVisitor(
   };
 }
 
-function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: string; calledApis: CalledApis } {
+function transformJsToMacle(
+  code: unknown,
+  filename = 'unknown.js'
+): { code: string; calledApis: CalledApis; transformError?: string } {
   const source = typeof code === 'string' ? code : '';
   const calledApis: CalledApis = Object.create(null) as CalledApis;
   const trackedInstances: Record<string, string> = Object.create(null) as Record<string, string>;
@@ -121,8 +124,9 @@ function transformJsToMacle(code: unknown, filename = 'unknown.js'): { code: str
     return { code: outCode, calledApis };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[uni-mp-macle] Babel skip on ${filename}: ${message}`);
-    return { code: source, calledApis };
+    console.error(`[uni-mp-macle] Babel failed on ${filename}; emitting untransformed code: ${message}`);
+    // Surface the failure to the reporter so it becomes a visible finding, not a silent passthrough.
+    return { code: source, calledApis, transformError: message };
   }
 }
 

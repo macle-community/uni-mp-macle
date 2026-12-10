@@ -12,7 +12,7 @@
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
 | P1 (high) | 6 | 6 | 0 | `fix/review-p1-issues` |
-| P2 (quarter) | 8 | 2 | 6 | `fix/review-p2-issues` |
+| P2 (quarter) | 8 | 3 | 5 | `fix/review-p2-issues` |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
 ---
@@ -174,12 +174,28 @@
 |---|-------|----------|---------------|--------|
 | P2-1 | ~350 lines of runtime JS as string literals, unvalidated | `runtime-patches.ts`, `adapters/*.ts` | Move to real `.js` files loaded at build time (esbuild is a devDep), or add unit test that `babel.parseSync`s each string | Not started |
 | P2-2 | Duplicated sources of truth | `template.ts` vs `runtime-patches.ts`; `index.ts` vs `h5-assets.ts`; `adapters/auth.ts` vs `h5/bridge.ts` | One canonical module per concern (event names, outDir resolution, auth normalization) | Not started |
-| P2-3 | Error swallowing misleads report | `asset-pipeline.ts:64`; `reporter.ts:208–210`; `script.ts:122–126` | Invalid JSON → `status: 2` finding; Babel failure → error finding, not silent passthrough | Not started |
+| P2-3 | Error swallowing misleads report | `asset-pipeline.ts:64`; `reporter.ts:208–210`; `script.ts:122–126` | Invalid JSON → `status: 3` finding; Babel failure → `status: 3` finding, not silent passthrough | ✅ Done (`fix/review-p2-issues`) |
 | P2-4 | Non-reproducible builds (`Date.now()` appid) | `h5/index.ts:36` | Derive `appid` from hash of project name | ✅ Done (`fix/review-p2-issues`) |
 | P2-5 | Non-atomic vite-config writes (no undo) | `vscode/src/platform-adapters/fs/vite-config-injector.ts` | Write to temp + `rename`, or VS Code `WorkspaceEdit` API | Not started |
 | P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize key list before loop; decode `Uint8Array`/`Buffer` sources as UTF-8 | ✅ Done (`fix/review-p2-issues`) |
 | P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly when a rule initializer doesn’t evaluate in vm sandbox | Not started |
 | P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | Not started |
+
+### P2-3 — Fixed and verified (`fix/review-p2-issues`)
+
+**Root cause:** Two silent-degradation paths made the compatibility report lie:
+1. `reporter.recordJson()` caught `JSON.parse` failures and left `status` at its default `1`, which the report formatter counts as **fully supported**. An invalid `app.json` was therefore reported as compatible.
+2. `transformJsToMacle()` swallowed Babel failures with a `console.warn` and returned the original source, so a file that failed to transform shipped untransformed while the report still said "supported".
+
+**Fix:**
+- Invalid JSON is now recorded as `status: 3` (unsupported) with an explicit `JSON 解析失败` finding, so it shows up in the report instead of being counted as supported.
+- `transformJsToMacle()` now returns an optional `transformError` and logs at error level; `recordScript(fileName, calledApis, transformError)` records `status: 3` with a `Babel 转换失败: <message>` finding.
+- `asset-pipeline` threads `transformError` from the transformer to the reporter.
+
+**Verification:**
+- Updated the reporter fixture expectation: the invalid-JSON fixture moved from `completely: 4` to `completely: 3` / `notsupport: 3`, with direct assertions on `status === 3` and the finding text.
+- New test: `recordScript(..., 'Unexpected token')` is recorded as `status: 3`.
+- Gates: build ✅, typecheck ✅, lint ✅, tests 50/50 ✅.
 
 ### P2-4 — Fixed and verified (`fix/review-p2-issues`)
 

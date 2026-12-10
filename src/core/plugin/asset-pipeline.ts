@@ -113,8 +113,10 @@ export function createDefaultAssetTransformers(): AssetTransformer[] {
       canTransform: (fileName) => fileName.endsWith('.js'),
       transform: ({ fileName, item, reporter }) => {
         const rawJs = item.type === 'chunk' ? (item.code ?? '') : sourceToString(item.source);
-        const { code, calledApis } = transformJsToMacle(rawJs, fileName);
-        if (!fileName.includes('common/vendor.js')) reporter.recordScript(fileName, calledApis);
+        const { code, calledApis, transformError } = transformJsToMacle(rawJs, fileName);
+        if (!fileName.includes('common/vendor.js')) {
+          reporter.recordScript(fileName, calledApis, transformError);
+        }
         if (item.type === 'chunk') item.code = code;
         else item.source = code;
       },

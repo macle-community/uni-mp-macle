@@ -126,9 +126,16 @@ class MacleReporter {
     }
   }
 
-  recordScript(fileName: string, calledApis: CalledApis = {}): void {
+  recordScript(fileName: string, calledApis: CalledApis = {}, transformError?: string): void {
     this.fileNum++;
     const result: ScriptTransform = { type: 'jsModular', status: 1, openData: [], components: [] };
+
+    if (transformError) {
+      // A Babel failure means the file was emitted untransformed; record it as an
+      // unsupported finding so the report doesn't claim the module is fine.
+      result.status = 3;
+      result.components.push({ name: fileName, attrs: [`Babel 转换失败: ${transformError}`], doc: '' });
+    }
 
     for (const [apiName, callInfo] of Object.entries(calledApis)) {
       if (UNI_RUNTIME_APIS.has(apiName)) continue;
@@ -219,7 +226,10 @@ class MacleReporter {
       const totalKeys = Object.keys(data).length;
       if (totalKeys > 0 && totalKeys === result.components.length) result.status = 3;
     } catch {
-      // Invalid JSON is represented as an unflagged report entry, matching prior behavior.
+      // Invalid JSON cannot be validated. Record it as unsupported (status 3) rather than
+      // leaving it at the default status 1 ("fully supported"), which would mislead the report.
+      result.status = 3;
+      result.components = [{ name: fileName, attrs: ['JSON 解析失败'], doc: '' }];
     }
 
     this.transforms[fileName] = result;

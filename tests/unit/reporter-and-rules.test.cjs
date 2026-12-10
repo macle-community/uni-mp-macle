@@ -83,11 +83,17 @@ test('MacleReporter records template, script, and json compatibility accurately'
       { ...sandbox.window.pageData.concept },
       {
         modelAll: 8,
-        completely: 4,
+        // app.json is invalid JSON -> now reported as unsupported (was mislabeled "supported").
+        completely: 3,
         partial: 2,
-        notsupport: 2,
+        notsupport: 3,
       }
     );
+
+    // Invalid JSON must be surfaced as an unsupported finding, not silently passed.
+    const invalidJson = sandbox.window.pageData.transforms['app.json'];
+    assert.equal(invalidJson.status, 3);
+    assert.match(JSON.stringify(invalidJson.components), /JSON 解析失败/);
 
     reporter.reset();
     await reporter.writeReport(tmpDir, tmpDir);
@@ -127,4 +133,15 @@ test('MacleReporter sanitizes data.js so report data cannot break out of the scr
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('MacleReporter records Babel transform failures as unsupported findings', () => {
+  const reporter = new MacleReporter(
+    { apis: {}, components: {}, globalconfig: {}, pageconfig: {} },
+    { isAutoOpenReport: false, viewTemplateDir: '/nonexistent' }
+  );
+  reporter.recordScript('pages/broken/broken.js', {}, 'Unexpected token');
+  const entry = reporter['transforms']['pages/broken/broken.js'];
+  assert.equal(entry.status, 3, 'transform failure must not be reported as supported');
+  assert.match(JSON.stringify(entry.components), /Babel 转换失败/);
 });
