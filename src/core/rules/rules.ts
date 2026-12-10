@@ -1,5 +1,8 @@
 // Auto-generated from original index.js by scripts/extract-rules.ts
+// Do not hand-edit: rerun `npm run extract-rules`. Macle-only rules live in
+// ./rule-supplements.ts and are merged below.
 import type { Rule } from '../domain/types';
+import { RULE_STATUS_OVERRIDES, SUPPLEMENTAL_APIS } from './rule-supplements';
 
 export const API_RENAME_MAP: Record<string, string> = {
   "login": "getAuthCode",
@@ -20,7 +23,7 @@ export const CONTEXT_MANAGERS: Record<string, string> = {
   getUpdateManager: 'UpdateManager',
 };
 
-export const apis = {
+const apisGenerated = {
   "canIUse": {
     "status": 0,
     "desc": "判断小程序的 API，回调，参数，组件等是否在当前版本可用",
@@ -3498,7 +3501,7 @@ export const apis = {
     "body": {}
   },
   "reportPerformance": {
-    "status": 0,
+    "status": 2,
     "desc": "小程序测速上报",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/api/base/performance/wx.reportPerformance.html",
@@ -3805,7 +3808,7 @@ export const apis = {
     "body": {}
   },
   "NodesRef": {
-    "status": 0,
+    "status": 2,
     "desc": "用于获取 WXML 节点信息的对象",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/api/wxml/NodesRef.html",
@@ -4272,30 +4275,10 @@ export const apis = {
       "target": ""
     },
     "body": {}
-  },
-  "createWebviewContext": { "status": 0, "desc": "Create a WebviewContext object for web-view messaging", "body": {} },
-  "getAuthCode": { "status": 0, "desc": "Obtain user authorization code (login credential)", "body": {} },
-  "getOpenUserInfo": { "status": 0, "desc": "Obtain user public information", "body": {} },
-  "getStatusBarHeight": { "status": 0, "desc": "Get status bar height", "body": {} },
-  "isOnline": { "status": 0, "desc": "Determine current network connection status", "body": {} },
-  "setCustomEvent": { "status": 0, "desc": "Register a mini program custom event", "body": {} },
-  "removeCustomEvent": { "status": 0, "desc": "Remove a mini program custom event listener", "body": {} },
-  "capsuleStyle": { "status": 0, "desc": "Set the capsule style", "body": {} },
-  "setCapsuleShow": { "status": 0, "desc": "Set whether to hide the capsule", "body": {} },
-  "setSwipeBack": { "status": 0, "desc": "Configure swipe-back gesture", "body": {} },
-  "reportLog": { "status": 0, "desc": "Custom log reporting interface", "body": {} },
-  "cancelAuthorize": { "status": 0, "desc": "Cancel part of mini program authorization", "body": {} },
-  "deauthorize": { "status": 0, "desc": "Cancel all mini program authorization", "body": {} },
-  "cancelTimer": { "status": 0, "desc": "Cancel countdown timer", "body": {} },
-  "createTimer": { "status": 0, "desc": "Create countdown timer", "body": {} },
-  "gotoBrowser": { "status": 0, "desc": "Jump to a third-party app/browser", "body": {} },
-  "startPay": { "status": 0, "desc": "Start Macle payment", "body": {} },
-  "submitReport": { "status": 0, "desc": "Submit report", "body": {} },
-  "getsmallappinfo": { "status": 0, "desc": "Query basic mini program info", "body": {} },
-  "backgroundFetchData": { "status": 0, "desc": "Get pre-fetched background data", "body": {} }
+  }
 } as Record<string, Rule>;
 
-export const components = {
+const componentsGenerated = {
   "swiper": {
     "status": 1,
     "name": "滑块视图容器",
@@ -4359,7 +4342,7 @@ export const components = {
   },
   "cover-image": {
     "type": 0,
-    "status": 0,
+    "status": 2,
     "name": "覆盖在原生组件之上的图片视图",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/component/cover-image.html",
@@ -4369,7 +4352,7 @@ export const components = {
   },
   "cover-view": {
     "type": 0,
-    "status": 0,
+    "status": 2,
     "name": "覆盖在原生组件之上的文本视图。",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/component/cover-view.html",
@@ -4888,7 +4871,7 @@ export const components = {
   },
   "camera": {
     "type": 0,
-    "status": 0,
+    "status": 2,
     "name": "系统相机",
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/component/camera.html",
@@ -5075,7 +5058,7 @@ export const components = {
   "map": {
     "name": "地图",
     "type": 0,
-    "status": 0,
+    "status": 2,
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/component/map.html",
       "target": ""
@@ -5138,7 +5121,7 @@ export const components = {
   }
 } as Record<string, Rule>;
 
-export const globalconfig = {
+const globalconfigGenerated = {
   "pages": {
     "url": {
       "original": "https://developers.weixin.qq.com/miniprogram/dev/reference/configuration/app.html#pages",
@@ -5419,7 +5402,7 @@ export const globalconfig = {
   }
 } as Record<string, Rule>;
 
-export const pageconfig = {
+const pageconfigGenerated = {
   "navigationBarBackgroundColor": {
     "type": 7,
     "status": 0,
@@ -5547,3 +5530,28 @@ export const pageconfig = {
     "desc": "禁止页面右滑手势返回"
   }
 } as Record<string, Rule>;
+
+// Macle-only rules and status corrections live in ./rule-supplements.ts so that
+// regenerating this file never discards hand-maintained data.
+function applyStatusOverrides<T extends Record<string, Rule>>(
+  table: T,
+  overrides: Record<string, number> | undefined
+): T {
+  if (!overrides) return table;
+  for (const [name, status] of Object.entries(overrides)) {
+    const rule = table[name];
+    if (rule) rule.status = status;
+  }
+  return table;
+}
+
+export const apis: Record<string, Rule> = {
+  ...applyStatusOverrides(apisGenerated, RULE_STATUS_OVERRIDES.apis),
+  ...SUPPLEMENTAL_APIS,
+};
+
+export const components = applyStatusOverrides(componentsGenerated, RULE_STATUS_OVERRIDES.components);
+
+export const globalconfig = globalconfigGenerated;
+
+export const pageconfig = pageconfigGenerated;

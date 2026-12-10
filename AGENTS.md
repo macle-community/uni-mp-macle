@@ -15,6 +15,8 @@
   - Note: root `prepare` runs `npm run build`, which compiles `vscode/` too. `vscode/` dependencies must be present (`cd vscode && npm install`) or root install/build fails. This is a known P0 (see `docs/CODE_REVIEW.md` P0-3).
 - Run `npm run build` to type-check and compile the plugin, rules generator, and VS Code extension.
 - Run `npm run extract-rules` only when intentionally refreshing compatibility rules from root `index.js`; it overwrites `src/core/rules/rules.ts`. Never hand-edit `rules.ts`.
+  - Macle-only rules with no WeChat documentation page belong in `src/core/rules/rule-supplements.ts` (`SUPPLEMENTAL_APIS`), not in `rules.ts`. The generated file imports and merges them, and re-applies `RULE_STATUS_OVERRIDES`, so regeneration is lossless and idempotent.
+  - The extractor is now fail-loud: it exits non-zero if the sandbox evaluation throws, if a declaration with a documentation URL does not survive evaluation, if a WeChat-documented value matches no rule category, or if zero rules are produced. Guaranteed-skipped WXML structural entries are reported as `[Info]`.
 - `npm pack --dry-run` checks the main package contents. For the VS Code extension, run `npm pack --dry-run ./vscode` (the `hbuilderx-plugin` path in older docs does not exist).
 
 ## Testing

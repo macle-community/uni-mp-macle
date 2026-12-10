@@ -12,7 +12,7 @@
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
 | P1 (high) | 6 | 6 | 0 | `fix/review-p1-issues` |
-| P2 (quarter) | 8 | 5 | 3 | `fix/review-p2-issues` |
+| P2 (quarter) | 8 | 6 | 2 | `fix/review-p2-issues` |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
 ---
@@ -178,7 +178,7 @@
 | P2-4 | Non-reproducible builds (`Date.now()` appid) | `h5/index.ts:36` | Derive `appid` from hash of project name | ✅ Done (`fix/review-p2-issues`) |
 | P2-5 | Non-atomic vite-config writes (no undo) | `vscode/src/platform-adapters/fs/vite-config-injector.ts` | Write to temp + `rename`; back up before edit; add restore command | ✅ Done (`fix/review-p2-issues`) |
 | P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize key list before loop; decode `Uint8Array`/`Buffer` sources as UTF-8 | ✅ Done (`fix/review-p2-issues`) |
-| P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly when a rule initializer doesn’t evaluate in vm sandbox | Not started |
+| P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly on sandbox/categorization/zero-rule failures; move hand-maintained rules to `rule-supplements.ts` so regeneration is lossless | ✅ Done (`fix/review-p2-issues`) |
 | P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | Not started |
 
 ### P2-2 — Fixed and verified (`fix/review-p2-issues`)
@@ -224,6 +224,27 @@
 - New integration test builds the H5 bundle twice with the same project name and asserts both appids are equal and match `/^macle_h5_[0-9a-f]{8}$/`.
 - Manually confirmed two runs both yield `macle_h5_2c503684`.
 - Gates: build ✅, typecheck ✅, lint ✅, tests 49/49 ✅.
+
+### P2-7 — Fixed and verified (`fix/review-p2-issues`)
+
+**Root cause:** `scripts/extract-rules.ts` degraded silently in four ways, and one of them was actively destructive:
+
+1. If `vm.runInContext` threw, the script continued with an empty sandbox and still printed `Success!`.
+2. Declarations whose initializer was not a static literal were dropped without a trace.
+3. Values carrying a documentation URL that matched no category were discarded silently.
+4. **`npm run extract-rules` deleted 20 hand-maintained Macle API rules** (`getAuthCode`, `getOpenUserInfo`, `startPay`, …) plus 6 hand-corrected `status` values, because they existed only in the generated file. Anyone following the documented regeneration workflow would have silently shipped a rules file missing every Macle-only API.
+
+**Fix:**
+- Added `src/core/rules/rule-supplements.ts` holding the hand-maintained data in one declared place: `SUPPLEMENTAL_APIS` (the 20 Macle-only APIs) and `RULE_STATUS_OVERRIDES` (per-table status corrections — `reportPerformance`, `NodesRef`, `cover-image`, `cover-view`, `camera`, `map`).
+- The generator now emits `apisGenerated`/`componentsGenerated`/… (no longer exported directly) plus a merge block that spreads `SUPPLEMENTAL_APIS` into `apis` and applies the status overrides. Regeneration is therefore **lossless and idempotent**.
+- The extractor is now fail-loud: it exits non-zero when sandbox evaluation throws (with a stack trace), when a documentation-bearing declaration does not survive evaluation, when a WeChat-documented value matches no rule category, or when zero rules are produced (refusing to overwrite `rules.ts`). Guaranteed-out-of-scope WXML structural entries (`block`, `include`, `template`) are reported as `[Info]` rather than silently ignored, and every run ends with a per-category rule count.
+- Split the script into `extract-rules.ts` (orchestration), `extract-rules-ast.ts` (AST predicates), and `extract-rules-collect.ts` (sandbox classification + rename maps) to stay within the 250-line and cognitive-complexity limits.
+
+**Verification:**
+- Proved equivalence: the merged tables are **byte-for-byte semantically identical** to the previously committed `rules.ts` for `apis` (414), `components` (40), `globalconfig` (16), `pageconfig` (14), and all three rename/manager maps.
+- Ran the extractor twice; output is stable (`sha1` unchanged) and `git diff` is empty after the first regeneration.
+- New `tests/unit/extract-rules.test.cjs` (5 cases) runs the extractor against a scratch copy of the repo (never touching the real rules file) and asserts: supplements and overrides are applied, regeneration is idempotent, the generated module keeps the merge import, supplements are not baked into the generated table, empty input exits non-zero leaving `rules.ts` untouched, and WXML skips are reported as informational.
+- Gates: build ✅, typecheck ✅, lint ✅, tests 62/62 ✅.
 
 ### P2-5 — Fixed and verified (`fix/review-p2-issues`)
 
