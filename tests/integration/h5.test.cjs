@@ -81,3 +81,26 @@ test('uniMaclePlugin.h5 configures base ./ and emits Macle H5 config files and b
   await sandbox.uni.exitMiniProgram();
   assert.equal(closed, true);
 });
+
+test('h5 plugin derives a deterministic appid when none is configured (reproducible builds)', () => {
+  const build = () => {
+    const plugin = uniMaclePlugin.h5({ forceH5Macle: true, projectName: 'ReproProject' });
+    const cfg = plugin.config();
+    plugin.configResolved({ root: process.cwd(), build: { outDir: cfg.build.outDir } });
+    const bundle = {
+      'index.html': {
+        type: 'asset',
+        fileName: 'index.html',
+        source: '<html><head></head><body><div id="app"></div></body></html>',
+      },
+    };
+    plugin.generateBundle.call({}, {}, bundle);
+    return JSON.parse(bundle['project.config.json'].source).appid;
+  };
+
+  const first = build();
+  const second = build();
+  assert.equal(first, second, 'same project name must yield the same appid across builds');
+  assert.match(first, /^macle_h5_[0-9a-f]{8}$/);
+  assert.notEqual(first, `macle_h5_${Date.now()}`);
+});

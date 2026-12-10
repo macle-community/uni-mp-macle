@@ -32,13 +32,33 @@ function resolveH5Metadata(entryDir: string, userOptions: MacleH5PluginOptions) 
     readJsonSafe(path.join(entryDir, 'pages.json')) ??
     {};
   const mpWeixinCfg = asRecord(manifest['mp-weixin']);
+  const projectName = String(
+    userOptions.projectName || manifest.name || path.basename(entryDir) || 'macle-h5-app'
+  );
   return {
-    appid: String(userOptions.appid || mpWeixinCfg.appid || manifest.appid || `macle_h5_${Date.now()}`),
-    projectName: String(
-      userOptions.projectName || manifest.name || path.basename(entryDir) || 'macle-h5-app'
+    appid: String(
+      userOptions.appid ||
+        mpWeixinCfg.appid ||
+        manifest.appid ||
+        `macle_h5_${stableProjectHash(projectName)}`
     ),
+    projectName,
     globalStyle: asRecord(pagesJson.globalStyle),
   };
+}
+
+/**
+ * Derives a short, deterministic id from the project name so repeated builds of the
+ * same project produce identical appids. (A `Date.now()`-based appid made every build
+ * non-reproducible: same input, different output.)
+ */
+function stableProjectHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
 export function uniMacleH5Plugin(userOptions: MacleH5PluginOptions = {}): MacleH5VitePlugin {

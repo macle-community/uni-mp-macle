@@ -12,7 +12,7 @@
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
 | P1 (high) | 6 | 6 | 0 | `fix/review-p1-issues` |
-| P2 (quarter) | 8 | 1 | 7 | `fix/review-p2-issues` |
+| P2 (quarter) | 8 | 2 | 6 | `fix/review-p2-issues` |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
 ---
@@ -175,11 +175,22 @@
 | P2-1 | ~350 lines of runtime JS as string literals, unvalidated | `runtime-patches.ts`, `adapters/*.ts` | Move to real `.js` files loaded at build time (esbuild is a devDep), or add unit test that `babel.parseSync`s each string | Not started |
 | P2-2 | Duplicated sources of truth | `template.ts` vs `runtime-patches.ts`; `index.ts` vs `h5-assets.ts`; `adapters/auth.ts` vs `h5/bridge.ts` | One canonical module per concern (event names, outDir resolution, auth normalization) | Not started |
 | P2-3 | Error swallowing misleads report | `asset-pipeline.ts:64`; `reporter.ts:208–210`; `script.ts:122–126` | Invalid JSON → `status: 2` finding; Babel failure → error finding, not silent passthrough | Not started |
-| P2-4 | Non-reproducible builds (`Date.now()` appid) | `h5/index.ts:36` | Derive `appid` from hash of project name | Not started |
+| P2-4 | Non-reproducible builds (`Date.now()` appid) | `h5/index.ts:36` | Derive `appid` from hash of project name | ✅ Done (`fix/review-p2-issues`) |
 | P2-5 | Non-atomic vite-config writes (no undo) | `vscode/src/platform-adapters/fs/vite-config-injector.ts` | Write to temp + `rename`, or VS Code `WorkspaceEdit` API | Not started |
 | P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize key list before loop; decode `Uint8Array`/`Buffer` sources as UTF-8 | ✅ Done (`fix/review-p2-issues`) |
 | P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly when a rule initializer doesn’t evaluate in vm sandbox | Not started |
 | P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | Not started |
+
+### P2-4 — Fixed and verified (`fix/review-p2-issues`)
+
+**Root cause:** When no appid was configured anywhere (`userOptions.appid` → `manifest['mp-weixin'].appid` → `manifest.appid`), the H5 plugin fell back to `macle_h5_${Date.now()}`. Every build therefore produced a different `project.config.json`, so identical source trees yielded non-identical output — breaking reproducible builds, build caching, and artifact diffs.
+
+**Fix:** Replaced the timestamp with `stableProjectHash(projectName)` — a 32-bit FNV-1a hash rendered as 8 hex chars. The id now depends only on the resolved project name, which is itself derived from `userOptions.projectName` → `manifest.name` → directory basename.
+
+**Verification:**
+- New integration test builds the H5 bundle twice with the same project name and asserts both appids are equal and match `/^macle_h5_[0-9a-f]{8}$/`.
+- Manually confirmed two runs both yield `macle_h5_2c503684`.
+- Gates: build ✅, typecheck ✅, lint ✅, tests 49/49 ✅.
 
 ### P2-6 — Fixed and verified (`fix/review-p2-issues`)
 
