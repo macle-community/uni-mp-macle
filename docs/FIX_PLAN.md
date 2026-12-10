@@ -12,7 +12,7 @@
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
 | P1 (high) | 6 | 6 | 0 | `fix/review-p1-issues` |
-| P2 (quarter) | 8 | 0 | 8 | — |
+| P2 (quarter) | 8 | 1 | 7 | `fix/review-p2-issues` |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
 ---
@@ -68,7 +68,7 @@
 
 ---
 
-## P1 — Backlog (high priority, not yet started)
+## P1 — Fixed and verified (high priority)
 
 | # | Issue | Location | Suggested fix | Status |
 |---|-------|----------|---------------|--------|
@@ -168,7 +168,7 @@
 
 ---
 
-## P2 — Backlog (this quarter)
+## P2 — Fixes in progress (this quarter)
 
 | # | Issue | Location | Suggested fix | Status |
 |---|-------|----------|---------------|--------|
@@ -177,9 +177,25 @@
 | P2-3 | Error swallowing misleads report | `asset-pipeline.ts:64`; `reporter.ts:208–210`; `script.ts:122–126` | Invalid JSON → `status: 2` finding; Babel failure → error finding, not silent passthrough | Not started |
 | P2-4 | Non-reproducible builds (`Date.now()` appid) | `h5/index.ts:36` | Derive `appid` from hash of project name | Not started |
 | P2-5 | Non-atomic vite-config writes (no undo) | `vscode/src/platform-adapters/fs/vite-config-injector.ts` | Write to temp + `rename`, or VS Code `WorkspaceEdit` API | Not started |
-| P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize transformer list before loop; type `BundleItem.source: string \| Buffer` | Not started |
+| P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize key list before loop; decode `Uint8Array`/`Buffer` sources as UTF-8 | ✅ Done (`fix/review-p2-issues`) |
 | P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly when a rule initializer doesn’t evaluate in vm sandbox | Not started |
 | P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | Not started |
+
+### P2-6 — Fixed and verified (`fix/review-p2-issues`)
+
+**Root cause:** `processBundle` iterated `Object.entries(bundle)` while each transformer deleted the old key and inserted a renamed one — mutating the map mid-iteration. Separately, every transformer coerced asset sources with `String(item.source)`; when Rollup/Vite emitted a `Buffer`/`Uint8Array` (which they genuinely do for binary assets) that produced comma-joined bytes (`"46,47,97,…"`) instead of the real text, silently corrupting the emitted file.
+
+**Fix:**
+- Materialize `Object.keys(bundle)` before the loop so a rename cannot cause a transformed asset to be visited twice (or be skipped).
+- Added `sourceToString()`: `string` passes through, `Uint8Array`/`Buffer` decode as UTF-8, everything else falls back to `String()`.
+- Replaced all `String(item.source)` coercions in the default transformers with `sourceToString()`.
+- Narrowed `BundleItem.source` to `string | Uint8Array`.
+
+**Verification:**
+- New tests in `tests/unit/asset-pipeline.test.cjs`: a `Uint8Array` `.wxs` source round-trips to correct text and is explicitly asserted *not* to match `^\d+(,\d+)+$`; a renamed `.wxss` → `.mass` leaves exactly one key.
+- Gates: build ✅, typecheck ✅, lint ✅, tests 48/48 ✅.
+
+First commit in the P2 pass — see `git log` on `fix/review-p2-issues`.
 
 ---
 

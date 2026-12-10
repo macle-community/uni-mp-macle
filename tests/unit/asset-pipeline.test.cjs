@@ -47,3 +47,31 @@ test('AssetPipeline is open for extension with custom AssetTransformer', () => {
   customPipeline.processBundle(bundle, reporter);
   assert.equal(bundle['notice.txt'].source, 'HELLO');
 });
+
+test('AssetPipeline decodes Uint8Array/Buffer asset sources as UTF-8 instead of comma-joined bytes', () => {
+  const pipeline = new AssetPipeline();
+  const reporter = new MacleReporter({ apis: {}, components: {}, globalconfig: {}, pageconfig: {} }, { isAutoOpenReport: false });
+
+  const bundle = {
+    'lib/x.wxs': { type: 'asset', fileName: 'lib/x.wxs', source: new TextEncoder().encode('require("./b.wxs")') },
+    'pages/a/a.wxml': { type: 'asset', fileName: 'pages/a/a.wxml', source: Buffer.from('<view wx:if="{{ok}}"></view>') },
+  };
+
+  pipeline.processBundle(bundle, reporter, {});
+
+  assert.equal(bundle['lib/x.sjs'].source, 'require("./b.sjs")');
+  assert.match(String(bundle['pages/a/a.maml'].source), /ma:if/);
+  // Guard against the "46,47,97,…" corruption.
+  assert.doesNotMatch(String(bundle['lib/x.sjs'].source), /^\d+(,\d+)+$/);
+});
+
+test('AssetPipeline materializes keys before iteration so renamed assets are not reprocessed', () => {
+  const pipeline = new AssetPipeline();
+  const reporter = new MacleReporter({ apis: {}, components: {}, globalconfig: {}, pageconfig: {} }, { isAutoOpenReport: false });
+  const bundle = {
+    'a.wxss': { type: 'asset', fileName: 'a.wxss', source: '.a{color:red}' },
+  };
+  pipeline.processBundle(bundle, reporter, {});
+  // The renamed .mass key must not be visited again (which would try to transform .mass).
+  assert.deepEqual(Object.keys(bundle), ['a.mass']);
+});

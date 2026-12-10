@@ -6,7 +6,7 @@ import { transformWxmlToMaml } from '../transformers/template';
 export interface BundleItem {
   type?: string;
   fileName?: string;
-  source?: unknown;
+  source?: string | Uint8Array;
   code?: string;
 }
 
@@ -17,6 +17,17 @@ export interface AssetTransformContext {
   reporter: MacleReporter;
   rem2rpx?: boolean | number;
   es5?: boolean;
+}
+
+/**
+ * Decodes a Rollup/Vite asset source to a UTF-8 string. Asset sources may be either
+ * a `string`, a `Buffer`, or a `Uint8Array`; a bare `String(source)` on the latter would
+ * emit comma-joined bytes (e.g. "46,47,97,…") instead of the real text.
+ */
+export function sourceToString(source: unknown): string {
+  if (typeof source === 'string') return source;
+  if (source instanceof Uint8Array) return Buffer.from(source).toString('utf8');
+  return String(source);
 }
 
 export interface AssetTransformer {
@@ -34,7 +45,7 @@ export function renameBundleAsset(
 ): void {
   assetOrChunk.fileName = newName;
   if (transformSource && 'source' in assetOrChunk) {
-    assetOrChunk.source = transformSource(String(assetOrChunk.source));
+    assetOrChunk.source = transformSource(sourceToString(assetOrChunk.source));
   }
   bundle[newName] = assetOrChunk;
   delete bundle[oldName];
@@ -72,7 +83,7 @@ export function createDefaultAssetTransformers(): AssetTransformer[] {
       id: 'wxml-to-maml',
       canTransform: (fileName, item) => fileName.endsWith('.wxml') && 'source' in item,
       transform: ({ bundle, fileName, item, reporter }) => {
-        reporter.recordTemplate(fileName, String(item.source));
+        reporter.recordTemplate(fileName, sourceToString(item.source));
         renameBundleAsset(bundle, fileName, fileName.replace(/\.wxml$/, '.maml'), item, transformWxmlToMaml);
       },
     },
@@ -101,7 +112,7 @@ export function createDefaultAssetTransformers(): AssetTransformer[] {
       id: 'js-to-macle',
       canTransform: (fileName) => fileName.endsWith('.js'),
       transform: ({ fileName, item, reporter }) => {
-        const rawJs = item.type === 'chunk' ? (item.code ?? '') : String(item.source);
+        const rawJs = item.type === 'chunk' ? (item.code ?? '') : sourceToString(item.source);
         const { code, calledApis } = transformJsToMacle(rawJs, fileName);
         if (!fileName.includes('common/vendor.js')) reporter.recordScript(fileName, calledApis);
         if (item.type === 'chunk') item.code = code;
@@ -112,7 +123,7 @@ export function createDefaultAssetTransformers(): AssetTransformer[] {
       id: 'project-config',
       canTransform: (fileName, item) => fileName === 'project.config.json' && 'source' in item,
       transform: ({ item, es5 }) => {
-        item.source = transformProjectConfig(String(item.source), es5);
+        item.source = transformProjectConfig(sourceToString(item.source), es5);
       },
     },
     {
@@ -120,7 +131,7 @@ export function createDefaultAssetTransformers(): AssetTransformer[] {
       canTransform: (fileName, item) =>
         fileName !== 'project.config.json' && fileName.endsWith('.json') && 'source' in item,
       transform: ({ fileName, item, reporter }) => {
-        const rawJson = String(item.source).replace(/"subpackages"\s*:/g, '"subPackages":');
+        const rawJson = sourceToString(item.source).replace(/"subpackages"\s*:/g, '"subPackages":');
         reporter.recordJson(fileName, rawJson);
         item.source = rawJson;
       },
@@ -136,7 +147,12 @@ export class AssetPipeline {
     reporter: MacleReporter,
     options: { rem2rpx?: boolean | number; es5?: boolean } = {}
   ): void {
-    for (const [fileName, item] of Object.entries(bundle)) {
+    // Materialize the key list before transforming: transformers delete the original
+    // key and insert a renamed one, which would otherwise mutate the map mid-iteration.
+    const fileNames = Object.keys(bundle);
+    for (const fileName of fileNames) {
+      const item = bundle[fileName];
+      if (!item) continue;
       const transformer = this.transformers.find((candidate) => candidate.canTransform(fileName, item));
       if (!transformer) continue;
       transformer.transform({
