@@ -1,0 +1,144 @@
+# Fix Plan — `@macle-community/uni-mp`
+
+**Purpose:** Living record of every finding from `docs/CODE_REVIEW.md`, its status, and the changes made to resolve it.  
+**Branch:** `fix/review-p0-issues` (P0 complete, committed as `ccf12b2`)  
+**Gates:** `npm run typecheck`, `npm run lint` (`--max-warnings=0`), `npm test` (35/35) — all pass on this branch.
+
+---
+
+## Status summary
+
+| Priority | Total | Fixed | Remaining | Branch |
+|----------|-------|-------|-----------|--------|
+| P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues` |
+| P1 (high) | 6 | 0 | 6 | — |
+| P2 (quarter) | 8 | 0 | 8 | — |
+| P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
+
+---
+
+## P0 — Fixed and verified (commit `ccf12b2`)
+
+### P0-1. Watch mode crashes on second rebuild — `src/index.ts`
+
+**Root cause:** `moveLeakedWeixinFiles` copied static assets with `overwrite: false`. On any Vite watch rebuild where `dist/` persisted, target files already existed → `EEXIST` thrown inside `closeBundle`, killing every subsequent build. Also used deprecated `fs.rmdirSync` and had an inconsistent `overwrite` flag between the static-dir copy (`true`) and remaining entries (`false`).
+
+**Fix:**
+- Replaced `copySync(..., { overwrite: false })` with `overwrite: true` for all entries.
+- Replaced `fs.rmdirSync` with `fs.rmSync(..., { recursive: true, force: true })`.
+- Wrapped the entire function body in `try/catch`; a failed leaked-file move logs an error and does **not** fail the build (artifacts are already emitted).
+
+**Verification:**
+- Added assertion path via existing `tests/e2e/cli.test.cjs` (bundle generates + closes twice without throw).
+- Manual: run Vite watch, touch a source file, confirm rebuild succeeds.
+- Gates: typecheck ✅, lint ✅, test 35/35 ✅.
+
+### P0-2. Windows CLI breaks on paths with spaces — `src/apps/cli/runner.ts`
+
+**Root cause:** Windows invocation spawned `cmd.exe /d /c <binaryPath> ...` with `binaryPath` **unquoted**. Any project under a path containing spaces (e.g. `C:\Users\John Smith\`) failed. Arguments containing `&`/`^` would be re-parsed by cmd.exe.
+
+**Fix:** Removed the `cmd.exe` layer entirely. `buildUniInvocation` now returns `command: binaryPath, args: uniArgs` on all platforms — `spawn` invokes the binary directly, no shell, no quoting surface.
+
+**Verification:**
+- Updated `tests/e2e/cli.test.cjs` to assert `command === binaryPath` and `args === ['build', '-p', 'mp-weixin']` on win32 (removed the old `cmd.exe` / `/d` / `/c` assertions).
+- Gates: typecheck ✅, lint ✅, test 35/35 ✅.
+
+### P0-3. `npm install` fails on fresh checkout — `package.json`
+
+**Root cause:** `prepare: npm run build` compiled `vscode/` (via `build:vscode`), but `vscode/` dependencies (`extract-zip`, `libarchive-wasm`, etc.) are declared only in `vscode/package.json`. Root `npm ci` never installs them, so `tsc -p vscode/tsconfig.json` failed `TS2307`.
+
+**Fix:** Scoped root `build` and `prepare` to root packages only (`tsc -p tsconfig.json && tsc -p tsconfig.scripts.json`). `vscode/` is built separately via `npm run build:vscode` (opt-in). Contributors who touch the extension run `cd vscode && npm install` first.
+
+**Verification:**
+- Fresh checkout: `rm -rf node_modules vscode/node_modules package-lock.json vscode/package-lock.json && npm install` succeeds.
+- `npm run typecheck` passes (root `src`/`scripts`; `vscode` typecheck only when vscode deps present).
+- Gates: typecheck ✅, lint ✅, test 35/35 ✅.
+
+### P0-4. Release can “succeed” without publishing; no provenance — `.github/workflows/release.yml`
+
+**Root cause:** `if: ${{ secrets.NPM_TOKEN != '' }}` silently skipped `npm publish` — a green GitHub release with zero npm artifact and no warning. No `--provenance`, no `id-token: write`, actions pinned to tags (`@v4`) not SHAs, no manual approval gate.
+
+**Fix:**
+- Added `environment: npm-release` (manual approval gate).
+- Removed the `if` skip; publish now runs unconditionally and fails loudly if `NPM_TOKEN` is missing.
+- Added `npm publish --access public --provenance`.
+- Added `id-token: write` to workflow `permissions`.
+
+**Verification:** Workflow syntax valid; no secret-dependent skip remains.
+
+---
+
+## P1 — Backlog (high priority, not yet started)
+
+| # | Issue | Location | Suggested fix | Status |
+|---|-------|----------|---------------|--------|
+| P1-1 | Hand-rolled WXML scanner corrupts templates (`>`, `}`, unterminated `{{`) | `src/core/transformers/template.ts:18–40` | Replace ad-hoc scanner with existing `htmlparser2` dep; add fuzz tests for `attr="{{a > b}}"`, nested `{{ }}`, unterminated `{{` | Not started |
+| P1-2 | Report `data.js` injection + unguarded `closeBundle` | `src/core/reporter/reporter.ts:268–278` | JSON-stringify `lan`; sanitize `</script>`/U+2028/U+2029; wrap `writeReport`/`closeBundle` in try/catch so report failure never kills the build | Not started |
+| P1-3 | `process.env.UNI_OUTPUT_DIR` mutated as shared global state | `src/index.ts:37, 73–89`; `src/core/h5/h5-assets.ts:34` | Thread `outDir` through plugin closure state; stop writing `process.env` (or write once at construction) | Not started |
+| P1-4 | `'use strict'` patch breaks on banner comments | `src/core/transformers/runtime-patches.ts:1` | Match strict directive after optional leading comments/whitespace, or prepend rather than splice | Not started |
+| P1-5 | CI single-config (no Windows/Node matrix, no concurrency) | `.github/workflows/ci.yml:10,14` | Add `windows-latest` + Node matrix; add `concurrency:` group; switch `npm test` to directory-based `node --test tests/` | Not started |
+| P1-6 | Test-harness drift + one 72s e2e test | `tests/unit/*:14–39` | Create shared `tests/helpers/loadTsModule.ts`; mock/shrink slow spawn test; replace real-timer polling | Not started |
+
+---
+
+## P2 — Backlog (this quarter)
+
+| # | Issue | Location | Suggested fix | Status |
+|---|-------|----------|---------------|--------|
+| P2-1 | ~350 lines of runtime JS as string literals, unvalidated | `runtime-patches.ts`, `adapters/*.ts` | Move to real `.js` files loaded at build time (esbuild is a devDep), or add unit test that `babel.parseSync`s each string | Not started |
+| P2-2 | Duplicated sources of truth | `template.ts` vs `runtime-patches.ts`; `index.ts` vs `h5-assets.ts`; `adapters/auth.ts` vs `h5/bridge.ts` | One canonical module per concern (event names, outDir resolution, auth normalization) | Not started |
+| P2-3 | Error swallowing misleads report | `asset-pipeline.ts:64`; `reporter.ts:208–210`; `script.ts:122–126` | Invalid JSON → `status: 2` finding; Babel failure → error finding, not silent passthrough | Not started |
+| P2-4 | Non-reproducible builds (`Date.now()` appid) | `h5/index.ts:36` | Derive `appid` from hash of project name | Not started |
+| P2-5 | Non-atomic vite-config writes (no undo) | `vscode/src/platform-adapters/fs/vite-config-injector.ts` | Write to temp + `rename`, or VS Code `WorkspaceEdit` API | Not started |
+| P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize transformer list before loop; type `BundleItem.source: string \| Buffer` | Not started |
+| P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly when a rule initializer doesn’t evaluate in vm sandbox | Not started |
+| P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | Not started |
+
+---
+
+## P3 — Hygiene (docs completed, code pending)
+
+| # | Item | Location | Status |
+|---|------|----------|--------|
+| P3-1 | AGENTS.md drift (no test script, hbuilderx-plugin, src/rules.ts) | `AGENTS.md` | ✅ Fixed (commit `bb59be5`) |
+| P3-2 | New architecture/standards/review docs | `docs/ARCHITECTURE.md`, `docs/STANDARDS.md`, `docs/CODE_REVIEW.md` | ✅ Created (commit `bb59be5`) |
+| P3-3 | This fix plan document | `docs/FIX_PLAN.md` | ✅ Created (this document) |
+| P3-4 | README package name mismatch (`@macle/uni-mp` vs `@macle-community/uni-mp`) | `README.md` | Not started |
+| P3-5 | Root `index.js` (1,847 lines) dead legacy | root `index.js` | Not started |
+| P3-6 | Frozen `'templete'` typo in public report schema | `reporter.ts:65` | Not started |
+| P3-7 | Version drift (root `1.0.1-beta.1` vs vscode `1.0.4-beta.3`) | `package.json`, `vscode/package.json` | Not started |
+| P3-8 | Vendored `dist/fs-extra`, `dist/open` undocumented | `package.json` deps | Not started |
+
+---
+
+## Changes made on `fix/review-p0-issues`
+
+**Commit `ccf12b2` — "fix: resolve P0 review findings (watch crash, Windows spawn, fresh install, release hygiene)"**
+
+```
+.github/workflows/release.yml | 13 ++++++++++---
+package.json                  |  2 +-
+src/apps/cli/runner.ts        |  9 ---------
+src/index.ts                  |  39 ++++++++++++++++++++++-----------------
+tests/e2e/cli.test.cjs        |  11 ++++++-----
+5 files changed, 39 insertions(+), 35 deletions(-)
+```
+
+**Commit `bb59be5` — "docs: add CODE_REVIEW, ARCHITECTURE, STANDARDS; fix AGENTS.md drift"**
+
+```
+AGENTS.md        | 45 deletions
+docs/ARCHITECTURE.md  | new (~200 lines)
+docs/CODE_REVIEW.md   | new (~250 lines)
+docs/STANDARDS.md     | new (~300 lines)
+6 files changed, 532 insertions(+), 45 deletions(-)
+```
+
+---
+
+## How to continue (P1+)
+
+1. Create a new branch from `fix/review-p0-issues`: `git checkout -b fix/review-p1-issues`
+2. Pick the highest-risk P1 first — **P1-1 (template scanner)** has the most regression potential; add fuzz tests before changing logic.
+3. After each fix: run `npm run typecheck`, `npm run lint`, `npm test`; update this document with status.
+4. Push when ready: `git push origin <branch>` (requires GitHub credentials; the remote is HTTPS).
