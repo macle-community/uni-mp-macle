@@ -10,8 +10,8 @@
 
 | Priority | Total | Fixed | Remaining | Branch |
 |----------|-------|-------|-----------|--------|
-| P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues` |
-| P1 (high) | 6 | 0 | 6 | — |
+| P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
+| P1 (high) | 6 | 1 | 5 | `fix/review-p1-issues` |
 | P2 (quarter) | 8 | 0 | 8 | — |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
@@ -76,8 +76,30 @@
 | P1-2 | Report `data.js` injection + unguarded `closeBundle` | `src/core/reporter/reporter.ts:268–278` | JSON-stringify `lan`; sanitize `</script>`/U+2028/U+2029; wrap `writeReport`/`closeBundle` in try/catch so report failure never kills the build | Not started |
 | P1-3 | `process.env.UNI_OUTPUT_DIR` mutated as shared global state | `src/index.ts:37, 73–89`; `src/core/h5/h5-assets.ts:34` | Thread `outDir` through plugin closure state; stop writing `process.env` (or write once at construction) | Not started |
 | P1-4 | `'use strict'` patch breaks on banner comments | `src/core/transformers/runtime-patches.ts:1` | Match strict directive after optional leading comments/whitespace, or prepend rather than splice | Not started |
-| P1-5 | CI single-config (no Windows/Node matrix, no concurrency) | `.github/workflows/ci.yml:10,14` | Add `windows-latest` + Node matrix; add `concurrency:` group; switch `npm test` to directory-based `node --test tests/` | Not started |
+| P1-5 | CI single-config (no Windows/Node matrix, no concurrency) | `.github/workflows/ci.yml:10,14` | Add `windows-latest` + Node matrix; add `concurrency:` group; switch `npm test` to directory-based `node --test` | ✅ Done (`fix/review-p1-issues`) |
 | P1-6 | Test-harness drift + one 72s e2e test | `tests/unit/*:14–39` | Create shared `tests/helpers/loadTsModule.ts`; mock/shrink slow spawn test; replace real-timer polling | Not started |
+
+### P1-5 — Fixed and verified (`fix/review-p1-issues`)
+
+**Root cause:** CI ran a single `ubuntu-latest` / Node 22 config with no Windows coverage, no Node matrix, no `concurrency:` cancellation, and a shell-glob `npm test` (`tests/unit/*.test.cjs …`) that relies on shell expansion and is fragile on Windows. Documented in `AGENTS.md` as a tracked gap (CODE_REVIEW P1-5).
+
+**Also closed here: the P0-3 gap.** `P0-3` scoped root `build`/`prepare` to root packages, but the root `typecheck` script still compiled `vscode/` unconditionally (`tsc -p vscode/tsconfig.json`). Because `vscode/src/platform-adapters/process/archive.ts` imports `extract-zip` and `libarchive-wasm` (declared only in `vscode/package.json`), a fresh `npm ci` + `npm run typecheck` failed `TS2307`. It only passed locally because `vscode/node_modules` happened to exist.
+
+**Fix:**
+- `package.json`:
+  - `typecheck` → root + scripts only (`typecheck:root` behavior).
+  - New `typecheck:vscode` → compiles `vscode/tsconfig.json` only.
+  - `test` → `node --test` (auto-discovery, fully cross-platform; no shell globs).
+- `.github/workflows/ci.yml`:
+  - `concurrency:` group with `cancel-in-progress: true`.
+  - Matrix: `os: [ubuntu-latest, windows-latest]` × `node: [20, 22]`.
+  - Added `push` branch filter `fix/*`.
+  - New step installs `vscode/` deps (`cd vscode && npm ci`) then runs `build:vscode`, `typecheck:vscode`, `package:vscode` — so CI now validates the extension and Windows spawn path for real.
+
+**Verification (local):**
+- `npm test` via `node --test` → **35/35** pass.
+- `npm run typecheck` (root) ✅, `npm run typecheck:vscode` ✅, `npm run build:vscode` ✅.
+- Gates: build ✅, typecheck ✅, lint (`--max-warnings=0`) ✅, test 35/35 ✅.
 
 ---
 

@@ -2,17 +2,26 @@ name: CI
 
 on:
   push:
-    branches: [main, master, 'refactor/*']
+    branches: [main, master, 'refactor/*', 'fix/*']
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm run build
@@ -20,4 +29,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm pack --dry-run
-      - run: npm run package:vscode
+      - name: Install & verify VS Code extension
+        run: |
+          cd vscode
+          npm ci
+          cd ..
+          npm run build:vscode
+          npm run typecheck:vscode
+          npm run package:vscode
