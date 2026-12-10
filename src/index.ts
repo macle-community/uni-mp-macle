@@ -47,26 +47,31 @@ function moveLeakedWeixinFiles(entryDir: string, resolvedOutDir: string): void {
   const leakedStaticDir = path.join(leakedWeixinDir, STATIC_DIR);
   const targetStaticDir = path.join(resolvedOutDir, STATIC_DIR);
 
-  if (fs.existsSync(leakedStaticDir)) {
-    fsExtra.copySync(leakedStaticDir, targetStaticDir, { overwrite: true });
-    fsExtra.removeSync(leakedStaticDir);
-  }
-
-  if (fs.existsSync(leakedWeixinDir)) {
-    for (const entry of fs.readdirSync(leakedWeixinDir)) {
-      const srcEntry = path.join(leakedWeixinDir, entry);
-      const destEntry = path.join(resolvedOutDir, entry);
-      fsExtra.copySync(srcEntry, destEntry, { overwrite: false });
-      fsExtra.removeSync(srcEntry);
+  try {
+    if (fs.existsSync(leakedStaticDir)) {
+      fsExtra.copySync(leakedStaticDir, targetStaticDir, { overwrite: true });
+      fsExtra.removeSync(leakedStaticDir);
     }
-    if (fs.readdirSync(leakedWeixinDir).length === 0) {
-      fs.rmdirSync(leakedWeixinDir);
-    }
-  }
 
-  const srcStaticDir = path.join(entryDir, STATIC_DIR);
-  if (!fs.existsSync(targetStaticDir) && fs.existsSync(srcStaticDir)) {
-    fsExtra.copySync(srcStaticDir, targetStaticDir, { overwrite: true });
+    if (fs.existsSync(leakedWeixinDir)) {
+      for (const entry of fs.readdirSync(leakedWeixinDir)) {
+        const srcEntry = path.join(leakedWeixinDir, entry);
+        const destEntry = path.join(resolvedOutDir, entry);
+        fsExtra.copySync(srcEntry, destEntry, { overwrite: true });
+        fsExtra.removeSync(srcEntry);
+      }
+      if (fs.readdirSync(leakedWeixinDir).length === 0) {
+        fs.rmSync(leakedWeixinDir, { recursive: true, force: true });
+      }
+    }
+
+    const srcStaticDir = path.join(entryDir, STATIC_DIR);
+    if (!fs.existsSync(targetStaticDir) && fs.existsSync(srcStaticDir)) {
+      fsExtra.copySync(srcStaticDir, targetStaticDir, { overwrite: true });
+    }
+  } catch (error) {
+    // A failed leaked-file move must never kill the build; artifacts are already emitted.
+    console.error(`[uni-macle] Failed to move leaked weixin files: ${String(error)}`);
   }
 }
 

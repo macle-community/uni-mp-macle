@@ -48,15 +48,6 @@ export function buildUniInvocation(
     NODE_ENV: isBuild ? 'production' : 'development',
   };
 
-  if (platform === 'win32') {
-    return {
-      binaryPath,
-      command: baseEnv.ComSpec ?? 'cmd.exe',
-      args: ['/d', '/c', binaryPath, ...uniArgs],
-      env,
-    };
-  }
-
   return {
     binaryPath,
     command: binaryPath,

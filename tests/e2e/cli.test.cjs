@@ -29,13 +29,14 @@ test('buildUniInvocation configures mp-macle and h5-macle dev/build invocations 
   assert.equal(h5Build.env.UNI_OUTPUT_DIR, '/workspace/app/dist/build/h5-macle');
   assert.equal(h5Build.env.NODE_ENV, 'production');
 
-  const winBin = resolveUniBinary('C:\\app', 'win32');
+  const winBin = resolveUniBinary('/app', 'win32');
   assert.match(winBin, /uni\.cmd$/);
   const winBuild = buildUniInvocation(MACLE_MP_TARGET, ['build'], '/app', { ComSpec: 'cmd.exe' }, 'win32');
-  assert.equal(winBuild.command, 'cmd.exe');
-  assert.equal(winBuild.args[0], '/d');
-  assert.equal(winBuild.args[1], '/c');
-  assert.match(winBuild.args[2], /uni\.cmd$/);
+  // Windows now spawns the binary directly, not via cmd.exe /d /c.
+  assert.equal(winBuild.command, winBin);
+  assert.deepEqual(winBuild.args, ['build', '-p', 'mp-weixin']);
+  assert.equal(winBuild.env.UNI_PLATFORM, 'mp-weixin');
+  assert.equal(winBuild.env.UNI_CUSTOM_PLATFORM, 'mp-macle');
 });
 
 test('bin/uni-macle.js and bin/uni-macle-h5.js smoke test with fake uni binary and zero DEP0190 warnings', () => {
