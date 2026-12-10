@@ -180,9 +180,30 @@ export function wrapComponentCall(astPath: NodePath<BabelTypes.CallExpression>):
 
 export function prependSelectorQueryPatchIfNeeded(outCode: string): string {
   if (!outCode.includes('createSelectorQuery')) return outCode;
-  const strictMatch = outCode.match(/^(['"]use strict['"];?\s*)/);
-  if (strictMatch?.[1]) {
-    return strictMatch[1] + MACLE_SQ_PATCH_CODE + '\n' + outCode.slice(strictMatch[1].length);
+  const match = leadingDirectiveMatch(outCode);
+  if (match) {
+    const { prologue, insertAt } = match;
+    return prologue + MACLE_SQ_PATCH_CODE + '\n' + outCode.slice(insertAt);
   }
   return MACLE_SQ_PATCH_CODE + '\n' + outCode;
+}
+
+/**
+ * Locates a leading `'use strict'` / `"use strict"` directive that may be preceded by
+ * banner or line comments and whitespace. Returns the text up to and including the
+ * directive (so it stays first) plus the index at which the patch should be inserted.
+ */
+function leadingDirectiveMatch(outCode: string): { prologue: string; insertAt: number } | null {
+  const prologuePattern = /^(?:\s+|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*/;
+  const prologueMatch = prologuePattern.exec(outCode);
+  const insertAt = prologueMatch ? prologueMatch[0].length : 0;
+  const directivePattern = /^(['"])use strict\1;?/;
+  const directiveMatch = directivePattern.exec(outCode.slice(insertAt));
+  if (!directiveMatch) return null;
+  const end = insertAt + directiveMatch[0].length;
+  const hasNewline = outCode[end] === '\n';
+  return {
+    prologue: outCode.slice(0, end) + '\n',
+    insertAt: hasNewline ? end + 1 : end,
+  };
 }

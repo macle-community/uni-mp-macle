@@ -11,7 +11,7 @@
 | Priority | Total | Fixed | Remaining | Branch |
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
-| P1 (high) | 6 | 3 | 3 | `fix/review-p1-issues` |
+| P1 (high) | 6 | 4 | 2 | `fix/review-p1-issues` |
 | P2 (quarter) | 8 | 0 | 8 | — |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
@@ -75,7 +75,7 @@
 | P1-1 | Hand-rolled WXML scanner corrupts templates (`>`, `}`, unterminated `{{`) | `src/core/transformers/template.ts:18–40` | Quote-aware tag-end scan + brace-aware interpolation skip; fuzz tests for `attr="{{a > b}}"`, nested `{{ }}`, unterminated `{{` | ✅ Done (`fix/review-p1-issues`) |
 | P1-2 | Report `data.js` injection + unguarded `closeBundle` | `src/core/reporter/reporter.ts:268–278` | JSON-stringify `lan`; sanitize `</script>`/U+2028/U+2029; wrap `writeReport`/`closeBundle` in try/catch so report failure never kills the build | ✅ Done (`fix/review-p1-issues`) |
 | P1-3 | `process.env.UNI_OUTPUT_DIR` mutated as shared global state | `src/index.ts:37, 73–89`; `src/core/h5/h5-assets.ts:34` | Thread `outDir` through plugin closure state; stop writing `process.env` (or write once at construction) | Not started |
-| P1-4 | `'use strict'` patch breaks on banner comments | `src/core/transformers/runtime-patches.ts:1` | Match strict directive after optional leading comments/whitespace, or prepend rather than splice | Not started |
+| P1-4 | `'use strict'` patch breaks on banner comments | `src/core/transformers/runtime-patches.ts:1` | Match strict directive after optional leading comments/whitespace, or prepend rather than splice | ✅ Done (`fix/review-p1-issues`) |
 | P1-5 | CI single-config (no Windows/Node matrix, no concurrency) | `.github/workflows/ci.yml:10,14` | Add `windows-latest` + Node matrix; add `concurrency:` group; switch `npm test` to directory-based `node --test` | ✅ Done (`fix/review-p1-issues`) |
 | P1-6 | Test-harness drift + one 72s e2e test | `tests/unit/*:14–39` | Create shared `tests/helpers/loadTsModule.ts`; mock/shrink slow spawn test; replace real-timer polling | Not started |
 
@@ -106,6 +106,16 @@
 **Test (`tests/unit/reporter-and-rules.test.cjs`):** hostile `lan` (`";` + `</script><script>alert(1)</script>`); asserts `data.js` contains no literal `<script>`/`</script>` and that evaluating it still yields the exact original string (escaping is loss-free).
 
 **Verification:** `npm test` → **39/39** pass; build/typecheck/lint green.
+
+### P1-4 — Fixed and verified (`fix/review-p1-issues`)
+
+**Root cause:** `prependSelectorQueryPatchIfNeeded` matched the directive with `/^(['"]use strict['"];?\s*)/` — anchored to the very first character. Any banner/license/line comment before `'use strict'` made the match fail, so the `createSelectorQuery` patch was prepended **above** the directive, demoting `'use strict'` from the first statement and silently dropping strict mode for the whole bundle.
+
+**Fix:** extracted `leadingDirectiveMatch()` which first consumes optional leading whitespace/comments (`/\s+|\/\*…\*\/|\/\/…\n/`), then matches the directive at that offset. The patch is inserted immediately **after** the directive, so `'use strict'` stays the first statement while the banner comments are preserved above it. Falls back to plain prepend when no directive exists.
+
+**Tests (`tests/unit/runtime-patches.test.cjs`, new):** directive-first, banner-comment-before-directive (the regression), no-directive prepend, and the `createSelectorQuery`-absent no-op.
+
+**Verification:** `npm test` → **43/43** pass; build/typecheck/lint green.
 
 ### P1-5 — Fixed and verified (`fix/review-p1-issues`)
 
