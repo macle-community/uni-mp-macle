@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { resolveOutputDir } from '../domain/out-dir';
 
 export interface MacleH5PluginOptions {
   appid?: string;
@@ -26,13 +27,7 @@ export function readJsonSafe(filePath: string): Record<string, unknown> | undefi
 }
 
 export function resolveH5OutDir(forceH5Macle = false): string {
-  if (process.env.UNI_CUSTOM_PLATFORM === 'h5-macle' || forceH5Macle) {
-    const mode = process.env.NODE_ENV === 'production' ? 'build' : 'dev';
-    return process.env.UNI_OUTPUT_DIR
-      ? process.env.UNI_OUTPUT_DIR.replace(/h5([\\/]?)$/, 'h5-macle$1')
-      : path.resolve(process.cwd(), `dist/${mode}/h5-macle`);
-  }
-  return '';
+  return resolveOutputDir({ target: 'h5-macle', force: forceH5Macle });
 }
 
 export function findJssdkFile(entryDir: string, customPath?: string): string | undefined {

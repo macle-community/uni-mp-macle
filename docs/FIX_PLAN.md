@@ -12,7 +12,7 @@
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
 | P1 (high) | 6 | 6 | 0 | `fix/review-p1-issues` |
-| P2 (quarter) | 8 | 3 | 5 | `fix/review-p2-issues` |
+| P2 (quarter) | 8 | 4 | 4 | `fix/review-p2-issues` |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
 ---
@@ -173,13 +173,30 @@
 | # | Issue | Location | Suggested fix | Status |
 |---|-------|----------|---------------|--------|
 | P2-1 | ~350 lines of runtime JS as string literals, unvalidated | `runtime-patches.ts`, `adapters/*.ts` | Move to real `.js` files loaded at build time (esbuild is a devDep), or add unit test that `babel.parseSync`s each string | Not started |
-| P2-2 | Duplicated sources of truth | `template.ts` vs `runtime-patches.ts`; `index.ts` vs `h5-assets.ts`; `adapters/auth.ts` vs `h5/bridge.ts` | One canonical module per concern (event names, outDir resolution, auth normalization) | Not started |
+| P2-2 | Duplicated sources of truth | `template.ts` vs `runtime-patches.ts`; `index.ts` vs `h5-assets.ts`; `adapters/auth.ts` vs `h5/bridge.ts` | One canonical module per concern (event names, outDir resolution, auth normalization) | ✅ Done (`fix/review-p2-issues`) |
 | P2-3 | Error swallowing misleads report | `asset-pipeline.ts:64`; `reporter.ts:208–210`; `script.ts:122–126` | Invalid JSON → `status: 3` finding; Babel failure → `status: 3` finding, not silent passthrough | ✅ Done (`fix/review-p2-issues`) |
 | P2-4 | Non-reproducible builds (`Date.now()` appid) | `h5/index.ts:36` | Derive `appid` from hash of project name | ✅ Done (`fix/review-p2-issues`) |
 | P2-5 | Non-atomic vite-config writes (no undo) | `vscode/src/platform-adapters/fs/vite-config-injector.ts` | Write to temp + `rename`, or VS Code `WorkspaceEdit` API | Not started |
 | P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize key list before loop; decode `Uint8Array`/`Buffer` sources as UTF-8 | ✅ Done (`fix/review-p2-issues`) |
 | P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly when a rule initializer doesn’t evaluate in vm sandbox | Not started |
 | P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | Not started |
+
+### P2-2 — Fixed and verified (`fix/review-p2-issues`)
+
+**Root cause:** Three concerns were each implemented twice with no shared source, so a fix in one copy silently left the other stale:
+1. **Event names** — a `Set` in `transformers/template.ts` (which bindings to rewrite) and a hand-typed JS array literal inside the generated page patch in `runtime-patches.ts`.
+2. **Out-dir resolution** — `resolveMacleOutDir` in `src/index.ts` and `resolveH5OutDir` in `h5/h5-assets.ts`, differing only by platform token and source-directory suffix.
+3. **Auth normalization** — the `code`/`authCode` aliasing, scopes defaulting, and `userInfo` shape logic existed both in the build-time adapters (`transformers/adapters/auth.ts`) and again in the H5 runtime bridge (`h5/bridge.ts`).
+
+**Fix:** Added three canonical modules under `src/core/domain/` and rewired every consumer:
+- `macle-events.ts` — `MACLE_DYNAMIC_EVENT_NAMES` (single ordered list), the derived `MACLE_DYNAMIC_EVENTS` `Set`, and `macleDynamicEventNamesJs()` for embedding in generated code.
+- `out-dir.ts` — one `resolveOutputDir({ target, force, env, cwd })` covering both `mp-macle` and `h5-macle`; still purely functional (no `process.env` writes, per P1-3).
+- `auth-normalize.ts` — shared JS fragments (`AUTH_SCOPES_DEFAULT_JS`, `AUTH_RESULT_NORMALIZE_BODY_JS`, `USER_PROFILE_*`) that both the adapter literals and the bridge literal are assembled from.
+
+**Verification:**
+- New `tests/unit/domain-canonical.test.cjs` (4 cases): every declared event is present in the `Set`, embedded in the generated array, and actually rewritten by the transformer while an undeclared event is left alone; out-dir resolution matches the old logic across empty/forced/trailing-slash/platform-mismatch cases; both auth paths contain the shared fragments and parse; the adapter and bridge normalize the same result and default scopes identically.
+- **Byte-compat check:** the emitted `MACLE_LOGIN_ADAPTER`, `MACLE_USER_PROFILE_ADAPTER`, `MACLE_H5_BRIDGE_SCRIPT`, and the generated `__macleEvs` array are whitespace-identical to before the refactor — this is a deduplication, not a behavior change.
+- Gates: build ✅, typecheck ✅, lint ✅, tests 54/54 ✅.
 
 ### P2-3 — Fixed and verified (`fix/review-p2-issues`)
 

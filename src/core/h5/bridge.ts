@@ -1,7 +1,17 @@
 /**
  * Runtime bridge injected into Uni-App H5 builds for Macle H5 Mini Programs.
  * When window.ma (Macle JSSDK) is present, bridges native capabilities onto global uni.
+ *
+ * Auth normalization comes from `core/domain/auth-normalize.ts`, shared with the
+ * build-time adapters in `transformers/adapters/auth.ts`.
  */
+import {
+  AUTH_RESULT_NORMALIZE_BODY_JS,
+  AUTH_SCOPES_DEFAULT_JS,
+  USER_PROFILE_DROP_OPTIONS_JS,
+  USER_PROFILE_NORMALIZE_BODY_JS,
+} from '../domain/auth-normalize';
+
 export const MACLE_H5_BRIDGE_SCRIPT = `(function(global) {
   function getMa() {
     return global.ma || (global.window && global.window.ma);
@@ -45,14 +55,9 @@ export const MACLE_H5_BRIDGE_SCRIPT = `(function(global) {
     if (typeof ma.getAuthCode === "function") {
       uniObj.login = function(opts) {
         var o = Object.assign({}, opts);
-        if (!Array.isArray(o.scopes) || o.scopes.length === 0) {
-          o.scopes = ["AUTH_BASE"];
-        }
+        ${AUTH_SCOPES_DEFAULT_JS}
         return promisifyMa(ma.getAuthCode.bind(ma), function(res) {
-          if (res && typeof res === "object") {
-            if (res.authCode && !res.code) res.code = res.authCode;
-            if (res.code && !res.authCode) res.authCode = res.code;
-          }
+          ${AUTH_RESULT_NORMALIZE_BODY_JS}
           return res;
         })(o);
       };
@@ -61,13 +66,9 @@ export const MACLE_H5_BRIDGE_SCRIPT = `(function(global) {
     if (typeof ma.getOpenUserInfo === "function") {
       uniObj.getUserProfile = function(opts) {
         var o = Object.assign({}, opts);
-        delete o.lang;
-        delete o.desc;
+        ${USER_PROFILE_DROP_OPTIONS_JS}
         return promisifyMa(ma.getOpenUserInfo.bind(ma), function(res) {
-          if (res && typeof res === "object") {
-            var info = res.userInfo && typeof res.userInfo === "object" ? res.userInfo : {};
-            res.userInfo = Object.assign({ nickName: "", avatarUrl: "", country: "" }, info);
-          }
+          ${USER_PROFILE_NORMALIZE_BODY_JS}
           return res;
         })(o);
       };

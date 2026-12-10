@@ -1,17 +1,21 @@
 /**
  * Auth API adapters: wx.login -> ma.getAuthCode, wx.getUserProfile -> ma.getOpenUserInfo
+ *
+ * The normalization logic lives in `core/domain/auth-normalize.ts` so the build-time
+ * adapter and the H5 runtime bridge cannot drift apart.
  */
+import {
+  AUTH_RESULT_NORMALIZE_BODY_JS,
+  AUTH_SCOPES_DEFAULT_JS,
+  USER_PROFILE_DROP_OPTIONS_JS,
+  USER_PROFILE_NORMALIZE_FUNCTION_JS,
+} from '../../domain/auth-normalize';
 
 export const MACLE_LOGIN_ADAPTER = `(function(opts) {
   var o = Object.assign({}, opts);
-  if (!Array.isArray(o.scopes) || o.scopes.length === 0) {
-    o.scopes = ["AUTH_BASE"];
-  }
+  ${AUTH_SCOPES_DEFAULT_JS}
   var normalize = function(res) {
-    if (res && typeof res === "object") {
-      if (res.authCode && !res.code) res.code = res.authCode;
-      if (res.code && !res.authCode) res.authCode = res.code;
-    }
+    ${AUTH_RESULT_NORMALIZE_BODY_JS}
     return res;
   };
   var origSuccess = o.success;
@@ -29,15 +33,8 @@ export const MACLE_LOGIN_ADAPTER = `(function(opts) {
 
 export const MACLE_USER_PROFILE_ADAPTER = `(function(opts) {
   var o = Object.assign({}, opts);
-  delete o.lang;
-  delete o.desc;
-  var normalize = function(res) {
-    if (res && typeof res === "object") {
-      var info = res.userInfo && typeof res.userInfo === "object" ? res.userInfo : {};
-      res.userInfo = Object.assign({ nickName: "", avatarUrl: "", country: "" }, info);
-    }
-    return res;
-  };
+  ${USER_PROFILE_DROP_OPTIONS_JS}
+  ${USER_PROFILE_NORMALIZE_FUNCTION_JS}
   var origSuccess = o.success;
   if (typeof origSuccess === "function") {
     o.success = function(res) {

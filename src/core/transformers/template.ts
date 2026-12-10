@@ -1,18 +1,4 @@
-const MACLE_DYNAMIC_EVENTS = new Set([
-  'tap',
-  'longpress',
-  'touchstart',
-  'touchmove',
-  'touchend',
-  'touchcancel',
-  'input',
-  'change',
-  'confirm',
-  'submit',
-  'focus',
-  'blur',
-  'scroll',
-]);
+import { MACLE_DYNAMIC_EVENTS } from '../domain/macle-events';
 
 function rewriteDynamicEventBindings(tag: string): string {
   return tag.replace(

@@ -1,4 +1,5 @@
 import type { NodePath, types as BabelTypes } from '@babel/core';
+import { macleDynamicEventNamesJs } from '../domain/macle-events';
 import { CALL_EXPRESSION_TYPE, isIdentifier, parseExpression } from './babel-utils';
 
 export const MACLE_SQ_PATCH_CODE = `(function() {
@@ -30,7 +31,7 @@ const MACLE_PAGE_PATCH_FN = `(function(opts) {
   }
   if (opts) {
     opts.methods = opts.methods || {};
-    var __macleEvs = ["tap","longpress","touchstart","touchmove","touchend","touchcancel","input","change","confirm","submit","focus","blur","scroll"];
+    var __macleEvs = ${macleDynamicEventNamesJs()};
     for (var ei = 0; ei < __macleEvs.length; ei++) {
       (function(evName, dsKey) {
         var methodName = "__macle_ev_" + evName;

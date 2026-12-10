@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as fsExtra from '@macle/fs-extra';
 import { uniMacleH5Plugin, type MacleH5PluginOptions } from './core/h5';
+import { resolveOutputDir } from './core/domain/out-dir';
 import { AssetPipeline, type BundleItem } from './core/plugin/asset-pipeline';
 import { MacleReporter } from './core/reporter/reporter';
 import { apis, components, globalconfig, pageconfig } from './core/rules/rules';
@@ -28,13 +29,7 @@ const macleRules: RuleSet = { apis, components, globalconfig, pageconfig };
 const STATIC_DIR = 'static';
 
 function resolveMacleOutDir(forceMacleOutDir = false): string {
-  if (process.env.UNI_CUSTOM_PLATFORM === 'mp-macle' || forceMacleOutDir) {
-    const mode = process.env.NODE_ENV === 'production' ? 'build' : 'dev';
-    return process.env.UNI_OUTPUT_DIR
-      ? process.env.UNI_OUTPUT_DIR.replace(/mp-weixin([\\/]?)$/, 'mp-macle$1')
-      : path.resolve(process.cwd(), `dist/${mode}/mp-macle`);
-  }
-  return '';
+  return resolveOutputDir({ target: 'mp-macle', force: forceMacleOutDir });
 }
 
 function moveLeakedWeixinFiles(entryDir: string, resolvedOutDir: string): void {
