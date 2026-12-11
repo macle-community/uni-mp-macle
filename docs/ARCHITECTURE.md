@@ -36,7 +36,9 @@ core (shared by plugin + CLI + extension via lib/)
 ├── src/core/reporter/*            compatibility report builder + HTML writer
 ├── src/core/rules/*               compatibility rule catalog (generated from index.js)
 ├── src/core/h5/*                  H5 converter mode (bridge, assets, plugin entry)
-└── src/core/domain/*              shared type interfaces (Rule, RuleSet, TransformRecord)
+└── src/core/domain/*              shared type interfaces (Rule, RuleSet, TransformRecord,
+                                 canonical single sources of truth: Macle dynamic event
+                                 names, output-dir resolution, auth normalizers)
 ```
 
 **Key invariant:** the compiler core (`src/`) is **build-time only** — it transforms Vite bundle assets. It never spawns processes, never touches the network, and never mutates `process.env` except for the single outDir override in `resolveMacleOutDir`. Runtime behavior (spawning `uni`, launching simulators, downloading toolkits) lives exclusively in `runner.ts`, `vscode/src/platform-adapters/process/*`, and `vscode/src/platform-adapters/simulator/*`.

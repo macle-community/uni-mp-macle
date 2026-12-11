@@ -12,7 +12,7 @@
 |----------|-------|-------|-----------|--------|
 | P0 (ship-blocking) | 4 | 4 | 0 | `fix/review-p0-issues`, `fix/review-p1-issues` |
 | P1 (high) | 6 | 6 | 0 | `fix/review-p1-issues` |
-| P2 (quarter) | 8 | 7 | 1 | `fix/review-p2-issues` |
+| P2 (quarter) | 8 | 8 | 0 | `fix/review-p2-issues` |
 | P3 (hygiene) | ~8 | docs only | ~7 | `refactor/solid-production-ready` |
 
 ---
@@ -179,7 +179,7 @@
 | P2-5 | Non-atomic vite-config writes (no undo) | `vscode/src/platform-adapters/fs/vite-config-injector.ts` | Write to temp + `rename`; back up before edit; add restore command | ✅ Done (`fix/review-p2-issues`) |
 | P2-6 | Bundle iteration mutates while iterating; Buffer source corruption | `asset-pipeline.ts:109–117` | Materialize key list before loop; decode `Uint8Array`/`Buffer` sources as UTF-8 | ✅ Done (`fix/review-p2-issues`) |
 | P2-7 | `extract-rules.ts` silent degradation | `scripts/extract-rules.ts` | Fail loudly on sandbox/categorization/zero-rule failures; move hand-maintained rules to `rule-supplements.ts` so regeneration is lossless | ✅ Done (`fix/review-p2-issues`) |
-| P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | Not started |
+| P2-8 | Coverage gaps (adapters, h5, report-formatter, babel-utils, wx-rename) | `tests/` | Add direct unit tests for all untested core modules | ✅ Done (`fix/review-p2-issues`) |
 
 ### P2-1 — Fixed and verified (`fix/review-p2-issues`)
 
@@ -288,6 +288,25 @@
 - Gates: build ✅, typecheck ✅, lint ✅, tests 48/48 ✅.
 
 First commit in the P2 pass — see `git log` on `fix/review-p2-issues`.
+
+---
+
+### P2-8 — Fixed and verified (`fix/review-p2-issues`)
+
+**Root cause:** Several core modules shipped with zero direct unit tests, so regressions in them (bad fallbacks, wrong status classification, member-expression target matching) would only surface in a user's project. The modules named in `docs/CODE_REVIEW.md`: `report-formatter`, `babel-utils`, `wx-rename` (via `findAssignedTargetName`), the `sanitize-options` and `system` adapters, `h5-assets`, and `component-docs`.
+
+**Fix:**
+- New `tests/unit/core-modules.test.cjs` (13 cases) covers every one of the named modules:
+  - `report-formatter` — `getRuleDoc` URL preference, `buildReportSummary` status → support classification (1/2/3 plus 0 and 7), `buildReportPayload` table info + entry-dir basename fallback, `formatConsoleReportSummary` line formatting.
+  - `babel-utils` — the four type guards, `parseExpression` (valid parses, invalid **throws** — it intentionally has no try/catch so a bad snippet fails the build loudly), and `findAssignedTargetName`, whose real contract is: passed the body of a `for (var k in wx)` loop it walks down to an `AssignmentExpression` whose left side is a member expression **on a plain `Identifier`** and returns that identifier's name (`mx[k] = wx[k]` → `mx`). `this.options = opts` is deliberately *not* matched because `this` is a `ThisExpression`, not an `Identifier`.
+  - `sanitize-options` — the emitted snippet Babel-parses and, executed against a fake `ma`, deletes exactly the listed keys.
+  - `system` — both adapter snippets parse and the sync adapter returns Macle's value over the fallback.
+  - `h5-assets` — `readJsonSafe` (valid/missing/invalid), `findJssdkFile` (explicit path wins, cwd-independent discovery is driven by the entry dir), `injectHeadScripts` (three insertion strategies), `buildH5ConfigPayloads` (style fallbacks + `capsuleTheme` default).
+  - `component-docs` — documented and MAUI components resolve to real doc URLs; an unknown component falls back to the component index rather than a broken URL.
+
+**Verification:**
+- Fixed three wrong assumptions the first draft of the test made about real behavior (bare identifier / `this` member target / a non-existent component URL), each corrected against the actual contract in the source.
+- Gates: build ✅, typecheck ✅, lint ✅, tests 78/78 ✅.
 
 ---
 
