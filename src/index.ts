@@ -115,6 +115,30 @@ function uniMaclePlugin(userOptions: MaclePluginOptions = {}): MacleVitePlugin {
       reporter.reset();
     },
 
+    handleHotUpdate(ctx: {
+      file?: string;
+      server?: {
+        moduleGraph?: {
+          idToModuleMap?: Map<string, unknown>;
+          invalidateModule?: (mod: unknown) => void;
+        };
+      };
+    }) {
+      const normalized = ctx.file?.replace(/\\/g, '/') ?? '';
+      if (!normalized.endsWith('/uni.scss') && normalized !== 'uni.scss') return undefined;
+      const graph = ctx.server?.moduleGraph;
+      if (!graph?.idToModuleMap || typeof graph.invalidateModule !== 'function') return undefined;
+
+      const invalidated: unknown[] = [];
+      for (const [id, mod] of graph.idToModuleMap.entries()) {
+        if (/\.(?:scss|sass)(?:\?|$)/i.test(id) || /[?&]lang=(?:scss|sass)\b/i.test(id)) {
+          graph.invalidateModule(mod);
+          invalidated.push(mod);
+        }
+      }
+      return invalidated.length > 0 ? invalidated : undefined;
+    },
+
     generateBundle(_outputOptions: unknown, bundle: Record<string, BundleItem>) {
       pipeline.processBundle(bundle, reporter, {
         rem2rpx: userOptions.rem2rpx,

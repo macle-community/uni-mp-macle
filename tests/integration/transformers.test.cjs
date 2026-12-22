@@ -165,6 +165,39 @@ test('transformWxmlToMaml and Component wrapper route dynamic events through sta
   assert.deepEqual(calledWith, { currentTarget: { dataset: { macleEvTap: 'e6_1_0' } } });
 });
 
+test('transformWxmlToMaml preserves <wxs>/<sjs> View-thread event handlers and change:* bindings', () => {
+  const input = [
+    '<wxs src="./../wxs/dragGesture.wxs" module="drag" />',
+    '<view bindtouchstart="{{drag.onTouchStart}}" catchtouchmove="{{drag.onTouchMove}}" bindtouchend="{{drag.onTouchEnd}}" bindtap="{{drag[\'onTap\']}}" change:prop="{{drag.onPropChange}}" />',
+    '<view bindtap="{{dragging.d}}" />',
+    '<view bindscroll="{{scrollHeader.onScroll}}" />',
+    '<sjs src="./scrollHeader.sjs" module="scrollHeader"></sjs>',
+  ].join('\n');
+
+  const maml = transformWxmlToMaml(input);
+  assert.ok(maml.includes('<sjs src="./../wxs/dragGesture.sjs" module="drag" />'));
+  assert.ok(maml.includes('bindtouchstart="{{drag.onTouchStart}}"'));
+  assert.ok(maml.includes('catchtouchmove="{{drag.onTouchMove}}"'));
+  assert.ok(maml.includes('bindtouchend="{{drag.onTouchEnd}}"'));
+  assert.ok(maml.includes('bindtap="{{drag[\'onTap\']}}"'));
+  assert.ok(maml.includes('change:prop="{{drag.onPropChange}}"'));
+  assert.ok(maml.includes('bindtap="__macle_ev_tap" data-macle-ev-tap="{{dragging.d}}"'));
+  assert.ok(maml.includes('bindscroll="{{scrollHeader.onScroll}}"'));
+  assert.equal(maml.includes('__macle_ev_touchstart'), false);
+  assert.equal(maml.includes('__macle_ev_touchmove'), false);
+  assert.equal(maml.includes('__macle_ev_touchend'), false);
+  assert.equal(maml.includes('__macle_ev_scroll'), false);
+});
+
+test('transformWxmlToMaml ignores commented-out <wxs> module declarations', () => {
+  const input = [
+    '<!-- <wxs module="drag" src="./drag.wxs" /> -->',
+    '<view bindtouchstart="{{drag.onTouchStart}}" />',
+  ].join('\n');
+  const maml = transformWxmlToMaml(input);
+  assert.ok(maml.includes('bindtouchstart="__macle_ev_touchstart" data-macle-ev-touchstart="{{drag.onTouchStart}}"'));
+});
+
 test('Component wrapper patches ma.createSelectorQuery().in(comp) when __maExparserNodeId__ is absent', () => {
   let inCalledWith = null;
   const fakeMa = {
@@ -438,4 +471,39 @@ test('transformWxmlToMaml rewrites wx directives with > in interpolations end to
     transformWxmlToMaml('<view bindcustom="{{a > b}}">x</view>'),
     '<view bindcustom="{{a > b}}">x</view>'
   );
+});
+
+test('transformWxmlToMaml decodes safe HTML entities in text nodes without touching XML-sensitive ones or interpolations', () => {
+  const input = '<text>{{ game.playersLabel }} &gt; A &lt; B &amp; C &copy; &nbsp; {{ "&gt;" }}</text>';
+  assert.equal(
+    transformWxmlToMaml(input),
+    '<text>{{ game.playersLabel }} > A &lt; B &amp; C © \u00A0 {{ "&gt;" }}</text>'
+  );
+});
+
+test('uniMaclePlugin handleHotUpdate invalidates SCSS modules when src/uni.scss changes', () => {
+  const plugin = uniMaclePlugin({ isAutoOpenReport: false });
+  const invalidated = [];
+  const scssMod = { id: '/app/src/pages/home.vue?vue&type=style&index=0&lang.scss' };
+  const langQueryMod = { id: '/app/src/pages/card.vue?vue&type=style&lang=sass' };
+  const jsMod = { id: '/app/src/pages/home.js' };
+  const server = {
+    moduleGraph: {
+      idToModuleMap: new Map([
+        [scssMod.id, scssMod],
+        [langQueryMod.id, langQueryMod],
+        [jsMod.id, jsMod],
+      ]),
+      invalidateModule(mod) {
+        invalidated.push(mod);
+      },
+    },
+  };
+
+  assert.equal(plugin.handleHotUpdate({ file: '/app/src/pages/home.vue', server }), undefined);
+  assert.equal(invalidated.length, 0);
+
+  const result = plugin.handleHotUpdate({ file: '/app/src/uni.scss', server });
+  assert.deepEqual(result, [scssMod, langQueryMod]);
+  assert.deepEqual(invalidated, [scssMod, langQueryMod]);
 });

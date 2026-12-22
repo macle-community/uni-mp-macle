@@ -1,9 +1,34 @@
 import { MACLE_DYNAMIC_EVENTS } from '../domain/macle-events';
 
-function rewriteDynamicEventBindings(tag: string): string {
+function collectScriptModules(wxml: string): Set<string> {
+  const modules = new Set<string>();
+  const uncommented = wxml.replace(/<!--[\s\S]*?-->/g, '');
+  for (const match of uncommented.matchAll(/<(?:wxs|sjs)\b[^>]*\bmodule=(["'])([^"']+)\1/gi)) {
+    const name = match[2]?.trim();
+    if (name) modules.add(name);
+  }
+  return modules;
+}
+
+function isScriptModuleHandler(expr: string, scriptModules: Set<string>): boolean {
+  const trimmed = expr.trim();
+  for (const mod of scriptModules) {
+    if (
+      trimmed.startsWith(`${mod}.`) ||
+      trimmed.startsWith(`${mod}[`) ||
+      trimmed.startsWith(`${mod}?.`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function rewriteDynamicEventBindings(tag: string, scriptModules: Set<string>): string {
   return tag.replace(
     /\b(bind|catch):?([a-zA-Z0-9_-]+)=(["'])\{\{([^}]+)\}\}\3/g,
     (full, prefix: string, rawEvent: string, quote: string, expr: string) => {
+      if (isScriptModuleHandler(expr, scriptModules)) return full;
       const eventName = rawEvent.toLowerCase();
       if (!MACLE_DYNAMIC_EVENTS.has(eventName)) return full;
       return `${prefix}${eventName}=${quote}__macle_ev_${eventName}${quote} data-macle-ev-${eventName}=${quote}{{${expr}}}${quote}`;
@@ -73,7 +98,11 @@ function skipQuoted(code: string, quoteIndex: number, quote: string): number {
   return code.length;
 }
 
-function transformTagAt(code: string, start: number): { text: string; nextIndex: number } {
+function transformTagAt(
+  code: string,
+  start: number,
+  scriptModules: Set<string>
+): { text: string; nextIndex: number } {
   const end = findTagEnd(code, start);
   if (end === -1) {
     return { text: code.slice(start), nextIndex: code.length };
@@ -86,9 +115,31 @@ function transformTagAt(code: string, start: number): { text: string; nextIndex:
       .replace(/\.wxml(?=["'])/g, '.maml')
       .replace(/<wxs\b/gi, '<sjs')
       .replace(/<\/wxs\s*>/gi, '</sjs>')
-      .replace(/\.wxs(?=["'])/g, '.sjs')
+      .replace(/\.wxs(?=["'])/g, '.sjs'),
+    scriptModules
   );
   return { text: tag, nextIndex: end + 1 };
+}
+
+const SAFE_TEXT_ENTITIES: Record<string, string> = {
+  '&gt;': '>',
+  '&quot;': '"',
+  '&apos;': "'",
+  '&#39;': "'",
+  '&nbsp;': '\u00A0',
+  '&times;': '×',
+  '&middot;': '·',
+  '&mdash;': '—',
+  '&ndash;': '–',
+  '&hellip;': '…',
+  '&copy;': '©',
+};
+
+function decodeSafeTextEntities(text: string): string {
+  return text.replace(
+    /&(?:gt|quot|apos|#39|nbsp|times|middot|mdash|ndash|hellip|copy);/g,
+    (entity) => SAFE_TEXT_ENTITIES[entity] ?? entity
+  );
 }
 
 function readPlainTextSegment(code: string, start: number): { text: string; nextIndex: number } {
@@ -101,12 +152,13 @@ function readPlainTextSegment(code: string, start: number): { text: string; next
   if (next === start) {
     return { text: code[start] ?? '', nextIndex: start + 1 };
   }
-  return { text: code.slice(start, next), nextIndex: next };
+  return { text: decodeSafeTextEntities(code.slice(start, next)), nextIndex: next };
 }
 
 export function transformWxmlToMaml(code: unknown = ''): string {
   if (typeof code !== 'string') return '';
 
+  const scriptModules = collectScriptModules(code);
   let result = '';
   let index = 0;
 
@@ -117,7 +169,7 @@ export function transformWxmlToMaml(code: unknown = ''): string {
     } else if (code.startsWith('{{', index)) {
       segment = readUntilToken(code, index, 2, '}}');
     } else if (code[index] === '<') {
-      segment = transformTagAt(code, index);
+      segment = transformTagAt(code, index, scriptModules);
     } else {
       segment = readPlainTextSegment(code, index);
     }
