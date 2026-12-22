@@ -11,6 +11,7 @@ const {
   buildReportSummary,
   formatConsoleReportSummary,
   getRuleDoc,
+  TEMPLATE_TRANSFORM_TYPE,
 } = require('../../lib/core/reporter/report-formatter');
 const babelUtils = require('../../lib/core/transformers/babel-utils');
 const { buildOptionSanitizerAdapter } = require('../../lib/core/transformers/adapters/sanitize-options');

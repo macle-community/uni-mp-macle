@@ -1,6 +1,16 @@
 import * as path from 'path';
 import type { Rule, TransformRecord } from '../domain/types';
 
+/**
+ * Frozen public report-schema discriminator for template transforms.
+ *
+ * This is deliberately spelled `templete` (not `template`) and must NOT be
+ * "fixed": it is written verbatim into the public compatibility-report payload
+ * consumed by external tooling, which already keys on this value. Renaming it
+ * would break those consumers. Keep the spelling and value exactly as-is.
+ */
+export const TEMPLATE_TRANSFORM_TYPE = 'templete' as const;
+
 export interface ReportComponent {
   name: string;
   attrs: string[];
@@ -8,7 +18,7 @@ export interface ReportComponent {
 }
 
 export interface TemplateTransform extends TransformRecord {
-  type: 'templete';
+  type: typeof TEMPLATE_TRANSFORM_TYPE;
 }
 
 export interface ScriptTransform extends TransformRecord {

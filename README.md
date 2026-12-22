@@ -1,4 +1,4 @@
-# @macle/uni-mp
+# @macle-community/uni-mp
 
 Compile **uni-app** (Vue 3 / Vite) projects directly into **Macle Mini Program** format (`.maml`, `.mass`, `.sjs`, `ma.*`) with automatic compatibility reporting.
 
@@ -8,17 +8,17 @@ hhahs
 Install the plugin in your uni-app project:
 
 ```bash
-npm install -D @macle/uni-mp
+npm install -D @macle-community/uni-mp
 ```
 
-The TypeScript sources in `src/`, `scripts/`, and `hbuilderx-plugin/` compile to CommonJS JavaScript with `npm run build`. The main package outputs JavaScript and declaration files to `lib/`; packaging either package runs its build automatically.
+The TypeScript sources in `src/` and `scripts/` compile to CommonJS JavaScript with `npm run build`. The main package outputs JavaScript and declaration files to `lib/`; packaging the package runs its build automatically.
 
 Register it in `vite.config.js`:
 
 ```javascript
 import { defineConfig } from 'vite';
 import uni from '@dcloudio/vite-plugin-uni';
-import uniMacle from '@macle/uni-mp';
+import uniMacle from '@macle-community/uni-mp';
 
 export default defineConfig({
   plugins: [

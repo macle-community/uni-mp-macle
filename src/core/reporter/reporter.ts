@@ -10,6 +10,7 @@ import {
   buildReportPayload,
   formatConsoleReportSummary,
   getRuleDoc,
+  TEMPLATE_TRANSFORM_TYPE,
   type JsonTransform,
   type ReportComponent,
   type ScriptTransform,
@@ -75,7 +76,7 @@ class MacleReporter {
 
   recordTemplate(fileName: string, rawCode: string): void {
     this.fileNum++;
-    const result: TemplateTransform = { type: 'templete', status: 1, components: [] };
+    const result: TemplateTransform = { type: TEMPLATE_TRANSFORM_TYPE, status: 1, components: [] };
 
     const parser = new Parser(
       {
