@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import fsExtra from 'fs-extra';
 import { Parser } from 'htmlparser2';
 import { getMacleComponentDocUrl } from '../rules/component-docs';
 import { RuleCatalog } from '../rules/rule-catalog';
@@ -271,10 +272,10 @@ class MacleReporter {
 
     const reportRoot = path.join(outDir, 'macle-report', 'report');
     const jsDir = path.join(reportRoot, 'js');
-    fs.mkdirSync(jsDir, { recursive: true });
+    fsExtra.ensureDirSync(jsDir);
 
     if (fs.existsSync(this.viewTemplateDir)) {
-      fs.cpSync(this.viewTemplateDir, reportRoot, { recursive: true, force: true });
+      fsExtra.copySync(this.viewTemplateDir, reportRoot, { overwrite: true });
     }
 
     const dataJsPath = path.join(jsDir, 'data.js');

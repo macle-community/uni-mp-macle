@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import fsExtra from 'fs-extra';
 import { uniMacleH5Plugin, type MacleH5PluginOptions } from './core/h5';
 import { resolveOutputDir } from './core/domain/out-dir';
 import { AssetPipeline, type BundleItem } from './core/plugin/asset-pipeline';
@@ -40,25 +41,25 @@ function moveLeakedWeixinFiles(entryDir: string, resolvedOutDir: string): void {
 
   try {
     if (fs.existsSync(leakedStaticDir)) {
-      fs.cpSync(leakedStaticDir, targetStaticDir, { recursive: true, force: true });
-      fs.rmSync(leakedStaticDir, { recursive: true, force: true });
+      fsExtra.copySync(leakedStaticDir, targetStaticDir, { overwrite: true });
+      fsExtra.removeSync(leakedStaticDir);
     }
 
     if (fs.existsSync(leakedWeixinDir)) {
       for (const entry of fs.readdirSync(leakedWeixinDir)) {
         const srcEntry = path.join(leakedWeixinDir, entry);
         const destEntry = path.join(resolvedOutDir, entry);
-        fs.cpSync(srcEntry, destEntry, { recursive: true, force: true });
-        fs.rmSync(srcEntry, { recursive: true, force: true });
+        fsExtra.copySync(srcEntry, destEntry, { overwrite: true });
+        fsExtra.removeSync(srcEntry);
       }
       if (fs.readdirSync(leakedWeixinDir).length === 0) {
-        fs.rmSync(leakedWeixinDir, { recursive: true, force: true });
+        fsExtra.removeSync(leakedWeixinDir);
       }
     }
 
     const srcStaticDir = path.join(entryDir, STATIC_DIR);
     if (!fs.existsSync(targetStaticDir) && fs.existsSync(srcStaticDir)) {
-      fs.cpSync(srcStaticDir, targetStaticDir, { recursive: true, force: true });
+      fsExtra.copySync(srcStaticDir, targetStaticDir, { overwrite: true });
     }
   } catch (error) {
     // A failed leaked-file move must never kill the build; artifacts are already emitted.

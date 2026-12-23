@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@babel/core": "^7.24.0",
+    "fs-extra": "^11.4.1",
     "htmlparser2": "^9.1.0"
   },
   "peerDependencies": {
@@ -38,6 +39,7 @@
     "@eslint/js": "^10.0.1",
     "@jridgewell/trace-mapping": "^0.3.31",
     "@types/babel__core": "^7.20.5",
+    "@types/fs-extra": "^11.0.4",
     "@types/node": "^26.6.6",
     "@types/vscode": "^1.146.0",
     "esbuild": "^0.28.2",
