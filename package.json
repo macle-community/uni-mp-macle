@@ -1,6 +1,6 @@
 {
   "name": "@macle-community/uni-mp",
-  "version": "1.0.1-beta.4",
+  "version": "1.0.1-beta.5",
   "description": "Direct Uni-App to Macle Mini Program compiler plugin & CLI",
   "files": [
     "bin/",
