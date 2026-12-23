@@ -176,13 +176,13 @@ test('transformWxmlToMaml preserves <wxs>/<sjs> View-thread event handlers and c
 
   const maml = transformWxmlToMaml(input);
   assert.ok(maml.includes('<sjs src="./../wxs/dragGesture.sjs" module="drag" />'));
-  assert.ok(maml.includes('bindtouchstart="{{drag.onTouchStart}}"'));
-  assert.ok(maml.includes('catchtouchmove="{{drag.onTouchMove}}"'));
-  assert.ok(maml.includes('bindtouchend="{{drag.onTouchEnd}}"'));
-  assert.ok(maml.includes('bindtap="{{drag[\'onTap\']}}"'));
+  assert.ok(maml.includes('bind:touchstart="{{drag.onTouchStart}}"'));
+  assert.ok(maml.includes('catch:touchmove="{{drag.onTouchMove}}"'));
+  assert.ok(maml.includes('bind:touchend="{{drag.onTouchEnd}}"'));
+  assert.ok(maml.includes('bind:tap="{{drag[\'onTap\']}}"'));
   assert.ok(maml.includes('change:prop="{{drag.onPropChange}}"'));
   assert.ok(maml.includes('bindtap="__macle_ev_tap" data-macle-ev-tap="{{dragging.d}}"'));
-  assert.ok(maml.includes('bindscroll="{{scrollHeader.onScroll}}"'));
+  assert.ok(maml.includes('bind:scroll="{{scrollHeader.onScroll}}"'));
   assert.equal(maml.includes('__macle_ev_touchstart'), false);
   assert.equal(maml.includes('__macle_ev_touchmove'), false);
   assert.equal(maml.includes('__macle_ev_touchend'), false);

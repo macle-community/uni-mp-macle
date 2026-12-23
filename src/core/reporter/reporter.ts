@@ -1,15 +1,16 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import * as fsExtra from '@macle/fs-extra';
-import open from '@macle/open';
 import { Parser } from 'htmlparser2';
 import { getMacleComponentDocUrl } from '../rules/component-docs';
 import { RuleCatalog } from '../rules/rule-catalog';
 import type { CalledApis, Rule, RuleSet, TransformRecord } from '../domain/types';
 import {
   buildReportPayload,
+  collectApiParamIssues,
+  collectSjsCatchWarnings,
   formatConsoleReportSummary,
   getRuleDoc,
+  openInBrowser,
   TEMPLATE_TRANSFORM_TYPE,
   type JsonTransform,
   type ReportComponent,
@@ -89,6 +90,11 @@ class MacleReporter {
 
     parser.write(rawCode);
     parser.end();
+    const sjsCatchWarnings = collectSjsCatchWarnings(rawCode);
+    if (sjsCatchWarnings.length > 0) {
+      if (result.status !== 3) result.status = 2;
+      result.components.push(...sjsCatchWarnings);
+    }
     this.transforms[fileName] = result;
   }
 
@@ -174,7 +180,7 @@ class MacleReporter {
       entry.attrs.push(`命名差异: wx.${apiName} => ma.${body.value}`);
     }
 
-    const { unsupportedProps, diffProps } = this.collectApiParamIssues(body.params?.props || {}, callInfo.props);
+    const { unsupportedProps, diffProps } = collectApiParamIssues(body.params?.props || {}, callInfo.props);
     if (unsupportedProps.length > 0) {
       entry.attrs.push(`不支持参数${unsupportedProps.join('、')}`);
     }
@@ -186,23 +192,6 @@ class MacleReporter {
       result.components.push(entry);
       if (result.status !== 3) result.status = 2;
     }
-  }
-
-  private collectApiParamIssues(
-    paramRules: NonNullable<NonNullable<Rule['body']>['params']>['props'] & object,
-    usedProps?: string[]
-  ): { unsupportedProps: string[]; diffProps: string[] } {
-    const unsupportedProps: string[] = [];
-    const diffProps: string[] = [];
-
-    for (const [propKey, propRule] of Object.entries(paramRules)) {
-      if (usedProps && !usedProps.includes(propKey)) continue;
-      if (propRule.type === 0) unsupportedProps.push(propKey);
-      else if (propRule.type === 4) diffProps.push(`${propKey}的默认值`);
-      else if (propRule.type !== 7 && propRule.type !== 1) diffProps.push(propKey);
-    }
-
-    return { unsupportedProps, diffProps };
   }
 
   recordJson(fileName: string, rawJson: string): void {
@@ -282,10 +271,10 @@ class MacleReporter {
 
     const reportRoot = path.join(outDir, 'macle-report', 'report');
     const jsDir = path.join(reportRoot, 'js');
-    fsExtra.ensureDirSync(jsDir);
+    fs.mkdirSync(jsDir, { recursive: true });
 
     if (fs.existsSync(this.viewTemplateDir)) {
-      fsExtra.copySync(this.viewTemplateDir, reportRoot);
+      fs.cpSync(this.viewTemplateDir, reportRoot, { recursive: true, force: true });
     }
 
     const dataJsPath = path.join(jsDir, 'data.js');
@@ -297,7 +286,7 @@ class MacleReporter {
     const indexHtmlPath = path.join(reportRoot, 'index.html');
     if (this.isAutoOpen && !this.hasOpenedBrowser && fs.existsSync(indexHtmlPath)) {
       this.hasOpenedBrowser = true;
-      await open(indexHtmlPath);
+      await openInBrowser(indexHtmlPath);
     }
   }
 }

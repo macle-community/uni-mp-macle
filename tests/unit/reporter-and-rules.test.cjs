@@ -145,3 +145,18 @@ test('MacleReporter records Babel transform failures as unsupported findings', (
   assert.equal(entry.status, 3, 'transform failure must not be reported as supported');
   assert.match(JSON.stringify(entry.components), /Babel 转换失败/);
 });
+
+test('MacleReporter warns when catch: is used on an SJS/WXS event handler', () => {
+  const reporter = new MacleReporter(
+    { apis: {}, components: {}, globalconfig: {}, pageconfig: {} },
+    { isAutoOpenReport: false }
+  );
+  reporter.recordTemplate(
+    'pages/game/index.maml',
+    '<sjs module="drag" src="./drag.sjs" /><view catch:touchmove="{{drag.onTouchMove}}" bind:touchstart="{{drag.onTouchStart}}" />'
+  );
+  const record = reporter.transforms['pages/game/index.maml'];
+  assert.equal(record.status, 2);
+  assert.equal(record.components.length, 1);
+  assert.equal(record.components[0].name, 'catch:touchmove');
+});

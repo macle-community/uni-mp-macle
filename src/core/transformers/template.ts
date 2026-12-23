@@ -28,8 +28,10 @@ function rewriteDynamicEventBindings(tag: string, scriptModules: Set<string>): s
   return tag.replace(
     /\b(bind|catch):?([a-zA-Z0-9_-]+)=(["'])\{\{([^}]+)\}\}\3/g,
     (full, prefix: string, rawEvent: string, quote: string, expr: string) => {
-      if (isScriptModuleHandler(expr, scriptModules)) return full;
       const eventName = rawEvent.toLowerCase();
+      if (isScriptModuleHandler(expr, scriptModules)) {
+        return `${prefix}:${eventName}=${quote}{{${expr}}}${quote}`;
+      }
       if (!MACLE_DYNAMIC_EVENTS.has(eventName)) return full;
       return `${prefix}${eventName}=${quote}__macle_ev_${eventName}${quote} data-macle-ev-${eventName}=${quote}{{${expr}}}${quote}`;
     }

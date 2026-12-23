@@ -69,6 +69,10 @@ export function runUniCli(
     process.exit(1);
   }
 
+  if (argv.includes('build') && invocation.env.UNI_OUTPUT_DIR && fs.existsSync(invocation.env.UNI_OUTPUT_DIR)) {
+    fs.rmSync(invocation.env.UNI_OUTPUT_DIR, { recursive: true, force: true });
+  }
+
   const child = spawn(invocation.command, invocation.args, {
     stdio: 'inherit',
     env: invocation.env,

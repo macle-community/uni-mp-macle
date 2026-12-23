@@ -38,14 +38,4 @@ await build({
   format: 'cjs',
   target: 'node18',
   external: ['vite', '@babel/preset-typescript/package.json'],
-  plugins: [
-    {
-      name: 'vscode-fs-extra-shim',
-      setup(buildContext) {
-        buildContext.onResolve({ filter: /^@macle\/fs-extra$/ }, () => ({
-          path: path.join(rootDir, 'scripts', 'vscode-fs-extra-shim.mjs'),
-        }));
-      },
-    },
-  ],
 });
