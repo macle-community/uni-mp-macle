@@ -1,0 +1,183 @@
+var dragging = false
+var orbitMoved = false
+var lastX = -9999
+var lastY = -9999
+var startX = 0
+var startY = 0
+var baseRx = 0
+var baseRy = 0
+var curRx = 0
+var curRy = 0
+var MIN_STEP_SQ = 100
+var CURSOR_HALF = 24
+var TRAIL_HALF = 10
+var TRAIL_COUNT = 3
+var trailXs = [-9999, -9999, -9999]
+var trailYs = [-9999, -9999, -9999]
+var trailIdx = 0
+
+function pointFromEvent(event) {
+  var touch = null
+  if (event && event.touches && event.touches[0]) {
+    touch = event.touches[0]
+  } else if (event && event.changedTouches && event.changedTouches[0]) {
+    touch = event.changedTouches[0]
+  }
+  if (touch) {
+    var x = typeof touch.clientX === 'number' ? touch.clientX : touch.pageX
+    var y = typeof touch.clientY === 'number' ? touch.clientY : touch.pageY
+    if (typeof x === 'number' && typeof y === 'number') return { x: x, y: y }
+  }
+  if (event && event.detail && typeof event.detail.x === 'number' && typeof event.detail.y === 'number') {
+    return { x: event.detail.x, y: event.detail.y }
+  }
+  return null
+}
+
+function moveCursor(ownerInstance, x, y, visible, scale) {
+  if (!ownerInstance || !ownerInstance.selectComponent) return
+  var cursor = ownerInstance.selectComponent('#ms-cursor')
+  if (!cursor || !cursor.setStyle) return
+  if (visible) {
+    var tx = Math.round(x - CURSOR_HALF)
+    var ty = Math.round(y - CURSOR_HALF)
+    var sc = typeof scale === 'number' ? scale : 1
+    cursor.setStyle({ transform: 'translate3d(' + tx + 'px, ' + ty + 'px, 0) scale(' + sc + ')', opacity: '1' })
+  } else {
+    cursor.setStyle({ transform: 'translate3d(-9999px, -9999px, 0) scale(0.65)', opacity: '0' })
+  }
+}
+
+function renderTrail(ownerInstance, visible) {
+  if (!ownerInstance || !ownerInstance.selectComponent) return
+  var i = 0
+  for (i = 0; i < TRAIL_COUNT; i++) {
+    var dot = ownerInstance.selectComponent('#ms-t-' + i)
+    if (!dot || !dot.setStyle) continue
+    if (!visible) {
+      dot.setStyle({ transform: 'translate3d(-9999px, -9999px, 0) scale(0.4)', opacity: '0' })
+      continue
+    }
+    var ringIdx = (trailIdx - 1 - i + TRAIL_COUNT * 2) % TRAIL_COUNT
+    var px = trailXs[ringIdx]
+    var py = trailYs[ringIdx]
+    if (px < -9000 || py < -9000) {
+      dot.setStyle({ transform: 'translate3d(-9999px, -9999px, 0) scale(0.4)', opacity: '0' })
+      continue
+    }
+    var ratio = (TRAIL_COUNT - i) / (TRAIL_COUNT + 1)
+    var sc = Math.round((0.45 + ratio * 0.55) * 100) / 100
+    var op = Math.round((0.18 + ratio * 0.52) * 100) / 100
+    dot.setStyle({
+      transform: 'translate3d(' + Math.round(px - TRAIL_HALF) + 'px, ' + Math.round(py - TRAIL_HALF) + 'px, 0) scale(' + sc + ')',
+      opacity: '' + op
+    })
+  }
+}
+
+function pushTrail(x, y) {
+  trailXs[trailIdx] = x
+  trailYs[trailIdx] = y
+  trailIdx = (trailIdx + 1) % TRAIL_COUNT
+}
+
+function resetTrail() {
+  trailXs = [-9999, -9999, -9999]
+  trailYs = [-9999, -9999, -9999]
+  trailIdx = 0
+}
+
+function emit(ownerInstance, type, x, y) {
+  if (ownerInstance && ownerInstance.callMethod) {
+    ownerInstance.callMethod('onSceneEvent', { type: type, x: x, y: y })
+  }
+}
+
+function onTouchStart(event, ownerInstance) {
+  var pt = pointFromEvent(event)
+  dragging = true
+  if (!pt) return
+  lastX = pt.x
+  lastY = pt.y
+  resetTrail()
+  pushTrail(pt.x, pt.y)
+  moveCursor(ownerInstance, pt.x, pt.y, true, 1.12)
+  renderTrail(ownerInstance, true)
+  emit(ownerInstance, 'start', pt.x, pt.y)
+}
+
+function onTouchMove(event, ownerInstance) {
+  if (!dragging) return
+  var pt = pointFromEvent(event)
+  if (!pt) return
+  moveCursor(ownerInstance, pt.x, pt.y, true, 1)
+  var dx = pt.x - lastX
+  var dy = pt.y - lastY
+  if (dx * dx + dy * dy < MIN_STEP_SQ) return
+  lastX = pt.x
+  lastY = pt.y
+  pushTrail(pt.x, pt.y)
+  renderTrail(ownerInstance, true)
+  emit(ownerInstance, 'move', pt.x, pt.y)
+}
+
+function onTouchEnd(event, ownerInstance) {
+  if (!dragging) return
+  dragging = false
+  lastX = -9999
+  lastY = -9999
+  resetTrail()
+  moveCursor(ownerInstance, 0, 0, false, 0.65)
+  renderTrail(ownerInstance, false)
+  emit(ownerInstance, 'end', -1, -1)
+}
+
+function applyOrbit(ownerInstance, rx, ry) {
+  if (!ownerInstance || !ownerInstance.selectComponent) return
+  var stage = ownerInstance.selectComponent('#ms-stage')
+  if (!stage || !stage.setStyle) return
+  stage.setStyle({
+    transform: 'rotateX(' + Math.round(rx * 10) / 10 + 'deg) rotateY(' + Math.round(ry * 10) / 10 + 'deg)'
+  })
+}
+
+function onOrbitStart(event, ownerInstance) {
+  var pt = pointFromEvent(event)
+  if (!pt) return
+  dragging = true
+  orbitMoved = false
+  startX = pt.x
+  startY = pt.y
+  baseRx = curRx
+  baseRy = curRy
+}
+
+function onOrbitMove(event, ownerInstance) {
+  if (!dragging) return
+  var pt = pointFromEvent(event)
+  if (!pt) return
+  var dx = pt.x - startX
+  var dy = pt.y - startY
+  if (dx * dx + dy * dy >= MIN_STEP_SQ) orbitMoved = true
+  if (!orbitMoved) return
+  curRy = baseRy + dx * 0.55
+  curRx = baseRx - dy * 0.55
+  applyOrbit(ownerInstance, curRx, curRy)
+}
+
+function onOrbitEnd(event, ownerInstance) {
+  if (!dragging) return
+  dragging = false
+  var pt = pointFromEvent(event)
+  if (!orbitMoved && pt) emit(ownerInstance, 'tap', pt.x, pt.y)
+  else if (orbitMoved) emit(ownerInstance, 'orbit', curRx, curRy)
+}
+
+module.exports = {
+  onTouchStart: onTouchStart,
+  onTouchMove: onTouchMove,
+  onTouchEnd: onTouchEnd,
+  onOrbitStart: onOrbitStart,
+  onOrbitMove: onOrbitMove,
+  onOrbitEnd: onOrbitEnd
+}

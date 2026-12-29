@@ -1,0 +1,25 @@
+<sjs src="./scene.sjs" module="scene"/>
+<view id="ms-root" class="ms-root {{denseCls}}" style="{{rootStyle}}" bind:touchstart="{{scene.onTouchStart}}" bind:touchmove="{{scene.onTouchMove}}" bind:touchend="{{scene.onTouchEnd}}" bind:touchcancel="{{scene.onTouchEnd}}">
+    <view class="ms-camera {{camShakeCls}}" style="{{camStyle}}">
+        <view id="ms-stage" class="ms-stage">
+            <slot />
+            <image ma:if="{{svgSrc}}" class="ms-svg-layer" src="{{svgSrc}}" mode="scaleToFill" />
+            <view ma:for="{{poolViews}}" ma:for-item="node" ma:key="id" id="ms-n-{{node.id}}" class="ms-node {{node.slideCls}}" style="{{node.style}}">
+                <view class="ms-node-inner {{node.animCls}}" style="{{node.innerStyle}}" data-id="{{node.id}}" bind:animationend="onAnimEnd">
+                    <image ma:if="{{node.imgSrc}}" class="ms-node-img {{node.imgCls}}" src="{{node.imgSrc}}" mode="aspectFit" />
+                    <view ma:if="{{node.spriteStyle}}" class="ms-sprite {{node.spriteCls}}" style="{{node.spriteStyle}}" />
+                    <text ma:if="{{node.text}}" class="ms-node-text" style="{{node.textStyle}}">{{node.text}}</text>
+                </view>
+            </view>
+            <view class="ms-shockwave {{waveCls}}" style="{{waveStyle}}" />
+        </view>
+    </view>
+    <view class="ms-flash {{flashCls}}" style="{{flashStyle}}" />
+    <view ma:if="{{debug}}" class="ms-debug"><text class="ms-debug-txt">{{debugText}}</text></view>
+    <view class="{{orbitCls}}" bind:touchstart="{{scene.onOrbitStart}}" bind:touchmove="{{scene.onOrbitMove}}" bind:touchend="{{scene.onOrbitEnd}}" bind:touchcancel="{{scene.onOrbitEnd}}" />
+    <view ma:if="{{showTrail}}" id="ms-t-0" class="ms-trail" />
+    <view ma:if="{{showTrail}}" id="ms-t-1" class="ms-trail" />
+    <view ma:if="{{showTrail}}" id="ms-t-2" class="ms-trail" />
+    <view ma:if="{{showCursor}}" id="ms-cursor" class="ms-cursor" />
+</view>
+

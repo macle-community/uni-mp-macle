@@ -8,6 +8,7 @@ import type { CalledApis, Rule, RuleSet, TransformRecord } from '../domain/types
 import {
   buildReportPayload,
   collectApiParamIssues,
+  collectCanvasDiagnostics,
   collectSjsCatchWarnings,
   formatConsoleReportSummary,
   getRuleDoc,
@@ -134,7 +135,7 @@ class MacleReporter {
     }
   }
 
-  recordScript(fileName: string, calledApis: CalledApis = {}, transformError?: string): void {
+  recordScript(fileName: string, calledApis: CalledApis = {}, transformError?: string, rawJs?: string): void {
     this.fileNum++;
     const result: ScriptTransform = { type: 'jsModular', status: 1, openData: [], components: [] };
 
@@ -154,6 +155,12 @@ class MacleReporter {
       }
 
       this.evaluateApiCall(apiName, callInfo, this.catalog.getApiRule(apiName), result);
+    }
+
+    if (rawJs) {
+      const w = collectCanvasDiagnostics(rawJs);
+      if (w.length > 0 && result.status !== 3) result.status = 2;
+      result.components.push(...w);
     }
 
     this.transforms[fileName] = result;

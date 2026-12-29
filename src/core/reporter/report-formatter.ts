@@ -143,3 +143,36 @@ export function collectSjsCatchWarnings(rawCode: string): ReportComponent[] {
   }
   return warnings;
 }
+
+const CANVAS_DIAGNOSTIC_RULES: ReadonlyArray<{ pattern: RegExp; name: string; message: string }> = [
+  {
+    pattern: /\b(?:getImageData|putImageData)\s*\(/,
+    name: 'canvas:getImageData/putImageData',
+    message: 'No pixel framebuffer in Macle DSL; use pre-baked PNGs or build-time processing.',
+  },
+  {
+    pattern: /\bglobalCompositeOperation\b/,
+    name: 'canvas:globalCompositeOperation',
+    message: 'Blend modes are not supported; use translucent gradient sprites or SvgLayer.beginMask().',
+  },
+  {
+    pattern: /\.toDataURL\s*\(\s*['"]image\/(?:png|jpeg|webp)['"]/,
+    name: 'canvas:toDataURL(raster)',
+    message: 'Only SVG vector export (toSvgDataUri()) is available on Macle DSL.',
+  },
+  {
+    pattern: /\.getContext\s*\(\s*['"](?:webgl2?|experimental-webgl)['"]/,
+    name: 'canvas:webgl',
+    message: 'WebGL is not available in Macle DSL; use MacleWebGLFallback (<web-view>) on an allowlisted HTTPS domain.',
+  },
+];
+
+export function collectCanvasDiagnostics(rawJs: string): ReportComponent[] {
+  const warnings: ReportComponent[] = [];
+  for (const rule of CANVAS_DIAGNOSTIC_RULES) {
+    if (rule.pattern.test(rawJs)) {
+      warnings.push({ name: rule.name, attrs: [rule.message], doc: '' });
+    }
+  }
+  return warnings;
+}

@@ -1,0 +1,265 @@
+/* Core layout, 3D orbit stage, delay buckets & GPU-only keyframes for MacleScene (zero * selectors) */
+
+.ms-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ms-camera {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  transform-style: preserve-3d;
+  transform-origin: 50% 50%;
+}
+
+.ms-camera-shake { animation: msCamShake var(--ms-dur, 280ms) ease-in-out both; }
+.ms-camera-shake-b { animation: msCamShakeB var(--ms-dur, 280ms) ease-in-out both; }
+
+.ms-flash {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+  z-index: 45;
+  opacity: 0;
+}
+.ms-flash.go { animation: msFlash var(--ms-dur, 220ms) ease-out both; }
+.ms-flash.go-b { animation: msFlashB var(--ms-dur, 220ms) ease-out both; }
+
+.ms-shockwave {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  border: 3px solid #82c93c;
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 36;
+  opacity: 0;
+  transform: translate3d(-9999px, -9999px, 0) scale3d(0.2, 0.2, 1);
+}
+.ms-shockwave.go { animation: msShockwave var(--ms-dur, 460ms) cubic-bezier(0.16, 1, 0.3, 1) both; }
+.ms-shockwave.go-b { animation: msShockwaveB var(--ms-dur, 460ms) cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+.ms-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform-origin: 50% 50% 0;
+}
+
+.ms-svg-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ms-orbit-hit {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 38;
+  touch-action: none;
+}
+.ms-root.ms-orbit-back-mode .ms-camera { pointer-events: none; }
+.ms-orbit-hit.ms-orbit-back { z-index: 0; }
+
+.ms-hidden {
+  display: none;
+}
+
+.ms-node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.ms-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2px solid $gc-primary;
+  background: rgba(130, 201, 60, 0.22);
+  box-shadow: 0 0 14px rgba(130, 201, 60, 0.45);
+  pointer-events: none;
+  z-index: 40;
+  opacity: 0;
+  transform: translate3d(-9999px, -9999px, 0) scale(0.65);
+  transition: opacity 120ms ease-out;
+  will-change: transform, opacity;
+  box-sizing: border-box;
+}
+
+.ms-trail {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(130, 201, 60, 0.48);
+  pointer-events: none;
+  z-index: 39;
+  opacity: 0;
+  transform: translate3d(-9999px, -9999px, 0) scale(0.4);
+  will-change: transform, opacity;
+  box-sizing: border-box;
+}
+
+.ms-node-inner {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.ms-node-text {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ms-node-img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.ms-sprite {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.ms-debug {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 50;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+  pointer-events: none;
+}
+.ms-debug-txt {
+  font-size: 10px;
+  font-weight: 700;
+  color: #bef264;
+  font-family: monospace;
+}
+
+@keyframes msSpritePlay {
+  from { background-position-x: 0; }
+  to { background-position-x: var(--ms-sheet-w, -200px); }
+}
+
+.ms-slide {
+  transition-property: transform, opacity;
+  transition-duration: var(--ms-dur, 260ms);
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Twin alternating classes guarantee instant retrigger on rapid back-to-back calls */
+.ms-anim-pop { animation: msPop var(--ms-dur, 280ms) cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.ms-anim-pop-b { animation: msPopB var(--ms-dur, 280ms) cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.ms-anim-pulse { animation: msPulse var(--ms-dur, 360ms) ease-out both; }
+.ms-anim-pulse-b { animation: msPulseB var(--ms-dur, 360ms) ease-out both; }
+.ms-anim-shake { animation: msShake var(--ms-dur, 340ms) ease-in-out both; }
+.ms-anim-shake-b { animation: msShakeB var(--ms-dur, 340ms) ease-in-out both; }
+.ms-anim-recoil { animation: msRecoil var(--ms-dur, 240ms) cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.ms-anim-recoil-b { animation: msRecoilB var(--ms-dur, 240ms) cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.ms-anim-floatUp { animation: msFloatUp var(--ms-dur, 700ms) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ms-anim-floatUp-b { animation: msFloatUpB var(--ms-dur, 700ms) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ms-anim-burst { animation: msBurst var(--ms-dur, 480ms) cubic-bezier(0.16, 1, 0.3, 1) both; }
+.ms-anim-burst-b { animation: msBurstB var(--ms-dur, 480ms) cubic-bezier(0.16, 1, 0.3, 1) both; }
+.ms-anim-flip { animation: msFlip var(--ms-dur, 420ms) ease-in-out both; }
+.ms-anim-flip-b { animation: msFlipB var(--ms-dur, 420ms) ease-in-out both; }
+.ms-anim-arcTo { animation: msArc var(--ms-dur, 420ms) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ms-anim-arcTo-b { animation: msArcB var(--ms-dur, 420ms) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ms-anim-bounce { animation: msBounce var(--ms-dur, 460ms) ease-out both; }
+.ms-anim-bounce-b { animation: msBounceB var(--ms-dur, 460ms) ease-out both; }
+.ms-anim-spring { animation: msSpring var(--ms-dur, 380ms) cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.ms-anim-spring-b { animation: msSpringB var(--ms-dur, 380ms) cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.ms-anim-spin { animation: msSpin var(--ms-dur, 520ms) linear both; }
+.ms-anim-spin-b { animation: msSpinB var(--ms-dur, 520ms) linear both; }
+.ms-anim-fadeIn { animation: msFadeIn var(--ms-dur, 240ms) ease-out both; }
+.ms-anim-fadeIn-b { animation: msFadeInB var(--ms-dur, 240ms) ease-out both; }
+.ms-anim-fadeOut { animation: msFadeOut var(--ms-dur, 240ms) ease-in both; }
+.ms-anim-fadeOut-b { animation: msFadeOutB var(--ms-dur, 240ms) ease-in both; }
+
+/* Dense mode (poolSize >= 64): transform-only animations avoid shadow/opacity raster churn */
+.ms-dense .ms-node-inner { box-shadow: none; }
+
+/* 24 bucketed stagger delays (35ms step): eliminates inline --ms-delay strings in setData */
+.ms-d0 { animation-delay: 0ms; } .ms-d1 { animation-delay: 35ms; } .ms-d2 { animation-delay: 70ms; } .ms-d3 { animation-delay: 105ms; }
+.ms-d4 { animation-delay: 140ms; } .ms-d5 { animation-delay: 175ms; } .ms-d6 { animation-delay: 210ms; } .ms-d7 { animation-delay: 245ms; }
+.ms-d8 { animation-delay: 280ms; } .ms-d9 { animation-delay: 315ms; } .ms-d10 { animation-delay: 350ms; } .ms-d11 { animation-delay: 385ms; }
+.ms-d12 { animation-delay: 420ms; } .ms-d13 { animation-delay: 455ms; } .ms-d14 { animation-delay: 490ms; } .ms-d15 { animation-delay: 525ms; }
+.ms-d16 { animation-delay: 560ms; } .ms-d17 { animation-delay: 595ms; } .ms-d18 { animation-delay: 630ms; } .ms-d19 { animation-delay: 665ms; }
+.ms-d20 { animation-delay: 700ms; } .ms-d21 { animation-delay: 735ms; } .ms-d22 { animation-delay: 770ms; } .ms-d23 { animation-delay: 805ms; }
+
+@keyframes msPop { 0% { opacity: 0; transform: scale3d(0.4, 0.4, 1); } 70% { opacity: 1; transform: scale3d(var(--ms-sc, 1.12), var(--ms-sc, 1.12), 1); } 100% { opacity: 1; transform: scale3d(1, 1, 1); } }
+@keyframes msPopB { 0% { opacity: 0; transform: scale3d(0.4, 0.4, 1); } 70% { opacity: 1; transform: scale3d(var(--ms-sc, 1.12), var(--ms-sc, 1.12), 1); } 100% { opacity: 1; transform: scale3d(1, 1, 1); } }
+@keyframes msPulse { 0%, 100% { transform: scale3d(1, 1, 1); } 50% { transform: scale3d(var(--ms-sc, 1.18), var(--ms-sc, 1.18), 1); } }
+@keyframes msPulseB { 0%, 100% { transform: scale3d(1, 1, 1); } 50% { transform: scale3d(var(--ms-sc, 1.18), var(--ms-sc, 1.18), 1); } }
+@keyframes msShake { 0%, 100% { transform: translate3d(0, 0, 0); } 20% { transform: translate3d(calc(var(--ms-dx, 6px) * -1), 0, 0); } 40% { transform: translate3d(var(--ms-dx, 6px), 0, 0); } 60% { transform: translate3d(calc(var(--ms-dx, 6px) * -0.7), 0, 0); } 80% { transform: translate3d(calc(var(--ms-dx, 6px) * 0.7), 0, 0); } }
+@keyframes msShakeB { 0%, 100% { transform: translate3d(0, 0, 0); } 20% { transform: translate3d(calc(var(--ms-dx, 6px) * -1), 0, 0); } 40% { transform: translate3d(var(--ms-dx, 6px), 0, 0); } 60% { transform: translate3d(calc(var(--ms-dx, 6px) * -0.7), 0, 0); } 80% { transform: translate3d(calc(var(--ms-dx, 6px) * 0.7), 0, 0); } }
+@keyframes msRecoil { 0% { transform: translate3d(0, 0, 0); } 35% { transform: translate3d(var(--ms-dx, 0px), var(--ms-dy, -10px), 0) scale3d(0.94, 0.94, 1); } 100% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); } }
+@keyframes msRecoilB { 0% { transform: translate3d(0, 0, 0); } 35% { transform: translate3d(var(--ms-dx, 0px), var(--ms-dy, -10px), 0) scale3d(0.94, 0.94, 1); } 100% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); } }
+@keyframes msFloatUp { 0% { opacity: 0; transform: translate3d(0, 6px, 0) scale3d(0.85, 0.85, 1); } 20% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(var(--ms-sc, 1.05), var(--ms-sc, 1.05), 1); } 100% { opacity: 0; transform: translate3d(var(--ms-dx, 0px), var(--ms-dy, -44px), 0) scale3d(1, 1, 1); } }
+@keyframes msFloatUpB { 0% { opacity: 0; transform: translate3d(0, 6px, 0) scale3d(0.85, 0.85, 1); } 20% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(var(--ms-sc, 1.05), var(--ms-sc, 1.05), 1); } 100% { opacity: 0; transform: translate3d(var(--ms-dx, 0px), var(--ms-dy, -44px), 0) scale3d(1, 1, 1); } }
+@keyframes msBurst { 0% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); } 100% { opacity: 0; transform: translate3d(var(--ms-dx, 32px), var(--ms-dy, -32px), 0) scale3d(var(--ms-sc, 0.25), var(--ms-sc, 0.25), 1); } }
+@keyframes msBurstB { 0% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); } 100% { opacity: 0; transform: translate3d(var(--ms-dx, 32px), var(--ms-dy, -32px), 0) scale3d(var(--ms-sc, 0.25), var(--ms-sc, 0.25), 1); } }
+@keyframes msFlip { 0% { transform: perspective(400px) rotateY(0deg); } 50% { transform: perspective(400px) rotateY(90deg) scale3d(1.06, 1.06, 1); } 100% { transform: perspective(400px) rotateY(var(--ms-rot, 180deg)); } }
+@keyframes msFlipB { 0% { transform: perspective(400px) rotateY(0deg); } 50% { transform: perspective(400px) rotateY(90deg) scale3d(1.06, 1.06, 1); } 100% { transform: perspective(400px) rotateY(var(--ms-rot, 180deg)); } }
+@keyframes msArc { 0% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(calc(var(--ms-dx, 0px) * 0.5), var(--ms-dy, -36px), 0) scale3d(var(--ms-sc, 1.12), var(--ms-sc, 1.12), 1); } 100% { transform: translate3d(var(--ms-dx, 0px), 0, 0) scale3d(1, 1, 1); } }
+@keyframes msArcB { 0% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(calc(var(--ms-dx, 0px) * 0.5), var(--ms-dy, -36px), 0) scale3d(var(--ms-sc, 1.12), var(--ms-sc, 1.12), 1); } 100% { transform: translate3d(var(--ms-dx, 0px), 0, 0) scale3d(1, 1, 1); } }
+@keyframes msBounce { 0%, 100% { transform: translate3d(0, 0, 0); } 30% { transform: translate3d(0, var(--ms-dy, -18px), 0); } 55% { transform: translate3d(0, 0, 0); } 75% { transform: translate3d(0, calc(var(--ms-dy, -18px) * 0.45), 0); } }
+@keyframes msBounceB { 0%, 100% { transform: translate3d(0, 0, 0); } 30% { transform: translate3d(0, var(--ms-dy, -18px), 0); } 55% { transform: translate3d(0, 0, 0); } 75% { transform: translate3d(0, calc(var(--ms-dy, -18px) * 0.45), 0); } }
+@keyframes msSpring { 0% { transform: scale3d(0.75, 0.75, 1); } 60% { transform: scale3d(var(--ms-sc, 1.16), var(--ms-sc, 1.16), 1); } 100% { transform: scale3d(1, 1, 1); } }
+@keyframes msSpringB { 0% { transform: scale3d(0.75, 0.75, 1); } 60% { transform: scale3d(var(--ms-sc, 1.16), var(--ms-sc, 1.16), 1); } 100% { transform: scale3d(1, 1, 1); } }
+@keyframes msSpin { from { transform: rotateZ(0deg); } to { transform: rotateZ(var(--ms-rot, 360deg)); } }
+@keyframes msSpinB { from { transform: rotateZ(0deg); } to { transform: rotateZ(var(--ms-rot, 360deg)); } }
+@keyframes msFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes msFadeInB { from { opacity: 0; } to { opacity: 1; } }
+@keyframes msFadeOut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes msFadeOutB { from { opacity: 1; } to { opacity: 0; } }
+@keyframes msCamShake { 0%, 100% { transform: translate3d(0, 0, 0); } 20% { transform: translate3d(calc(var(--ms-dx, 6px) * -1), calc(var(--ms-dx, 6px) * 0.5), 0); } 40% { transform: translate3d(var(--ms-dx, 6px), calc(var(--ms-dx, 6px) * -0.5), 0); } 60% { transform: translate3d(calc(var(--ms-dx, 6px) * -0.6), 0, 0); } 80% { transform: translate3d(calc(var(--ms-dx, 6px) * 0.6), 0, 0); } }
+@keyframes msCamShakeB { 0%, 100% { transform: translate3d(0, 0, 0); } 20% { transform: translate3d(calc(var(--ms-dx, 6px) * -1), calc(var(--ms-dx, 6px) * 0.5), 0); } 40% { transform: translate3d(var(--ms-dx, 6px), calc(var(--ms-dx, 6px) * -0.5), 0); } 60% { transform: translate3d(calc(var(--ms-dx, 6px) * -0.6), 0, 0); } 80% { transform: translate3d(calc(var(--ms-dx, 6px) * 0.6), 0, 0); } }
+@keyframes msFlash { 0% { opacity: 0.55; } 100% { opacity: 0; } }
+@keyframes msFlashB { 0% { opacity: 0.55; } 100% { opacity: 0; } }
+@keyframes msShockwave { 0% { opacity: 0.9; transform: scale3d(0.25, 0.25, 1); } 100% { opacity: 0; transform: scale3d(2.4, 2.4, 1); } }
+@keyframes msShockwaveB { 0% { opacity: 0.9; transform: scale3d(0.25, 0.25, 1); } 100% { opacity: 0; transform: scale3d(2.4, 2.4, 1); } }

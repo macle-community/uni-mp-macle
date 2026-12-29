@@ -1,6 +1,6 @@
 {
   "name": "@macle-community/uni-mp",
-  "version": "1.0.1-beta.5",
+  "version": "1.0.1-beta.6",
   "description": "Direct Uni-App to Macle Mini Program compiler plugin & CLI",
   "files": [
     "bin/",
@@ -16,11 +16,13 @@
     "uni-macle-h5": "bin/uni-macle-h5.js"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test \"tests/**/*.test.cjs\"",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.scripts.json --noEmit",
     "typecheck:vscode": "tsc -p vscode/tsconfig.json --noEmit",
-    "build": "tsc -p tsconfig.json && npm run build:scripts",
+    "build": "tsc -p tsconfig.json && npm run build:scripts && npm run copy:scene && npm run build:scene-runtime",
+    "build:scene-runtime": "esbuild src/core/scene/runtime-entry.ts --bundle --platform=neutral --format=cjs --target=es2018 --outfile=lib/core/scene/runtime.js",
+    "copy:scene": "node -e \"const fs=require('fs'),p=require('path'),s='src/core/scene',d='lib/core/scene',dn=p.join(d,'native');fs.mkdirSync(dn,{recursive:true});for(const f of ['MacleScene.vue','MacleWebGLFallback.vue','presets.scss','scene.wxs'])fs.copyFileSync(p.join(s,f),p.join(d,f));fs.copyFileSync(p.join(s,'scene.wxs'),p.join(d,'scene.sjs'));for(const f of ['index.json','index.maml','index.mass','index.js'])fs.copyFileSync(p.join(s,'native',f),p.join(dn,f));\"",
     "build:scripts": "tsc -p tsconfig.scripts.json",
     "build:vscode": "tsc -p vscode/tsconfig.json && node scripts/build-vscode.mjs",
     "package:vscode": "cd vscode && npx @vscode/vsce package",

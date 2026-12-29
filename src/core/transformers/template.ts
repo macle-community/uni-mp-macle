@@ -100,16 +100,37 @@ function skipQuoted(code: string, quoteIndex: number, quote: string): number {
   return code.length;
 }
 
+function lowerCanvasTag(tag: string, hasLoweredCanvas: boolean): string {
+  if (/^<\/canvas\s*>$/i.test(tag)) return hasLoweredCanvas ? '</macle-scene>' : tag;
+  if (!/^<canvas(?=[\s/>])/i.test(tag)) return tag;
+
+  const hasId = /(?:^|\s)id\s*=/i.test(tag);
+  const hasCanvasId = /(?:^|\s)canvas-id\s*=/i.test(tag);
+  if (!hasId && !hasCanvasId) return tag;
+
+  let lowered = tag.replace(/^<canvas\b/i, '<macle-scene');
+  if (!hasId && hasCanvasId) {
+    lowered = lowered.replace(/\bcanvas-id\s*=/i, 'id=');
+  }
+  if (!/\bpool-size\s*=/i.test(lowered)) {
+    const suffix = lowered.endsWith('/>') ? '/>' : '>';
+    const before = lowered.slice(0, lowered.length - suffix.length).trimEnd();
+    lowered = `${before} pool-size="64"${suffix === '/>' ? ' />' : '>'}`;
+  }
+  return lowered;
+}
+
 function transformTagAt(
   code: string,
   start: number,
-  scriptModules: Set<string>
-): { text: string; nextIndex: number } {
+  scriptModules: Set<string>,
+  hasLoweredCanvas: boolean
+): { text: string; nextIndex: number; loweredCanvas: boolean } {
   const end = findTagEnd(code, start);
   if (end === -1) {
-    return { text: code.slice(start), nextIndex: code.length };
+    return { text: code.slice(start), nextIndex: code.length, loweredCanvas: false };
   }
-  const tag = rewriteDynamicEventBindings(
+  const pre = rewriteDynamicEventBindings(
     code
       .slice(start, end + 1)
       .replace(/\bwx:([a-zA-Z0-9_-]+)/g, 'ma:$1')
@@ -120,7 +141,9 @@ function transformTagAt(
       .replace(/\.wxs(?=["'])/g, '.sjs'),
     scriptModules
   );
-  return { text: tag, nextIndex: end + 1 };
+  const tag = lowerCanvasTag(pre, hasLoweredCanvas);
+  const loweredCanvas = /^<macle-scene\b/i.test(tag) && /^<canvas\b/i.test(pre);
+  return { text: tag, nextIndex: end + 1, loweredCanvas };
 }
 
 const SAFE_TEXT_ENTITIES: Record<string, string> = {
@@ -161,6 +184,7 @@ export function transformWxmlToMaml(code: unknown = ''): string {
   if (typeof code !== 'string') return '';
 
   const scriptModules = collectScriptModules(code);
+  let hasLoweredCanvas = false;
   let result = '';
   let index = 0;
 
@@ -171,7 +195,9 @@ export function transformWxmlToMaml(code: unknown = ''): string {
     } else if (code.startsWith('{{', index)) {
       segment = readUntilToken(code, index, 2, '}}');
     } else if (code[index] === '<') {
-      segment = transformTagAt(code, index, scriptModules);
+      const tagResult = transformTagAt(code, index, scriptModules, hasLoweredCanvas);
+      if (tagResult.loweredCanvas) hasLoweredCanvas = true;
+      segment = tagResult;
     } else {
       segment = readPlainTextSegment(code, index);
     }

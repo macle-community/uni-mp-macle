@@ -1,4 +1,5 @@
 import type { MacleReporter } from '../reporter/reporter';
+import { emitMacleSceneComponentIfUsed } from '../scene/macle-component-emitter';
 import { transformJsToMacle } from '../transformers/script';
 import { injectAppMassFixes, transformWxssToMass } from '../transformers/style';
 import { transformWxmlToMaml } from '../transformers/template';
@@ -115,7 +116,7 @@ export function createDefaultAssetTransformers(): AssetTransformer[] {
         const rawJs = item.type === 'chunk' ? (item.code ?? '') : sourceToString(item.source);
         const { code, calledApis, transformError } = transformJsToMacle(rawJs, fileName);
         if (!fileName.includes('common/vendor.js')) {
-          reporter.recordScript(fileName, calledApis, transformError);
+          reporter.recordScript(fileName, calledApis, transformError, rawJs);
         }
         if (item.type === 'chunk') item.code = code;
         else item.source = code;
@@ -166,5 +167,6 @@ export class AssetPipeline {
         es5: options.es5,
       });
     }
+    emitMacleSceneComponentIfUsed(bundle);
   }
 }
